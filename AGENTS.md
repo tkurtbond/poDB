@@ -52,6 +52,8 @@ reasons.
   formats numbers as text to bind them and parses text to read them.
 - **D7:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay unchanged as part of the
   design. The working copies are `src/Db.Mod` and `examples/DbDemo.Mod`.
+  The one exception, made on 2026-12-10: each begins with a comment saying
+  it is the original and pointing to its working copy.
 
 ## The compiler: the installed poc, not a source build
 
@@ -130,7 +132,7 @@ reasons.
 
 | Path | What it holds |
 |---|---|
-| `doc/` | The design: `oberon-db-interface.md`, with the original `Db.Mod` and `DbDemo.Mod` as part of it. **Never edit or build those two files.** |
+| `doc/` | The design: `oberon-db-interface.md`, with the original `Db.Mod` and `DbDemo.Mod` as part of it. **Never edit or build those two files** (apart from the note at the top of each, D7). |
 | `src/` | The library modules that are built and tested: `Db.Mod` (started as a copy of `doc/Db.Mod`), `DbCStrings.Mod`, `DbSqlite.Mod`, `DbPostgres.Mod` (+ `DbPostgres.c`) |
 | `examples/` | `DbDemo.Mod` (started as a copy of `doc/DbDemo.Mod`) and other example programs |
 | `test/` | Test programs, the outputs they are expected to print, and the PostgreSQL test cluster scripts |

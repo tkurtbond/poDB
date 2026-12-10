@@ -75,7 +75,7 @@ The user decided all of them on 2026-10-27.
 | D4 | Parameter and column index bases | **Decided:** keep the design's choice: parameters 1-based, columns 0-based (design section 2.7). |
 | D5 | PostgreSQL prepared-statement names | **Decided:** each statement gets a unique name per connection (`podb_1`, `podb_2`, ...), and `Finalize` deallocates it (with `PQclosePrepared`; see Phase 4). A single unnamed statement would be replaced by the next `Prepare`. |
 | D6 | PostgreSQL parameter and result format | **Decided: text** for both. `BindInt` and `BindReal` format the value as text, and `ColumnInt` and `ColumnReal` parse it. The server infers each parameter's type, and every column type can be read, at least as text. Binary would need exact types for every parameter and a decoder for every result type. libpq sets the format per parameter, so a later `BindBlob` can use binary for its parameters alone. |
-| D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. |
+| D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. On 2026-12-10 a note was added at the top of each saying it is the original and pointing to its working copy. |
 
 ## Phase 0: Scaffolding
 

@@ -1,4 +1,9 @@
 MODULE Db;
+(* This is the original design of Db, kept as it was first written, before
+   poc was available.  It is not built.  The interface has changed since:
+   the module that is built and tested is src/Db.Mod, and section 6.3 of
+   doc/oberon-db-interface.md lists where the two differ. *)
+
 (* Database-independent SQL interface for Oberon-2.
 
    Application code imports only Db (plus the driver modules it wants linked

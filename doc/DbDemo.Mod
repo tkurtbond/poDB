@@ -1,4 +1,9 @@
 MODULE DbDemo;
+(* This is the original version of DbDemo, kept as it was first written,
+   before poc was available.  It is not built.  The program that is built
+   and tested is examples/DbDemo.Mod, and section 6.3 of
+   doc/oberon-db-interface.md says where the two differ. *)
+
 (* Uses only the Db interface.  To move from SQLite to PostgreSQL, change the
    URL below (and import DbPostgres instead of / as well as DbSqlite).
    Assumes an Oakwood-style Out module; adjust to poc's runtime modules. *)
