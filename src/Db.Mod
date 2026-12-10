@@ -604,8 +604,10 @@ END ColumnIsNullByName;
    date or a timestamp, and its driver asks for ISO output.  ColumnDateTime
    parses that form back, with "T" also allowed between the date and the
    time, and any number of digits after the decimal point (beyond six are
-   dropped).  A value with a time zone, such as PostgreSQL's timestamptz
-   gives, is not one it parses. *)
+   dropped).  A time zone offset is accepted only if it is zero: "Z", or
+   "+00" or "-00" with "00" or ":00" optionally after it, as a PostgreSQL
+   timestamptz reads with the driver's TimeZone of UTC.  A value with any
+   other offset is not one it parses. *)
 
 PROCEDURE DaysIn (year, month: INTEGER): INTEGER;
 (* the number of days in month (1 .. 12) of year, in the Gregorian calendar *)
