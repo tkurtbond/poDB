@@ -90,7 +90,7 @@ PROCEDURE CheckParam (s: Statement; i: INTEGER): BOOLEAN;
 BEGIN
   s.conn.err := Db.noError;
   IF (i < 1) OR (i > s.params.n) THEN
-    Db.SetError(s.conn, Db.errRange, "mock: no such parameter"); RETURN FALSE
+    Db.SetBindError(s, Db.errRange, "mock: no such parameter"); RETURN FALSE
   END;
   RETURN TRUE
 END CheckParam;
@@ -135,6 +135,7 @@ END BindBlob;
 PROCEDURE (s: Statement) Step* (): BOOLEAN;
 BEGIN
   s.conn.err := Db.noError;
+  IF Db.BindFailed(s) THEN Out.String("mock: step refused"); Out.Ln; RETURN FALSE END;
   Out.String("mock: step"); Out.Ln;
   IF s.sql = "STEPFAIL" THEN
     Db.SetError(s.conn, Db.errSql, "mock: step failed"); RETURN FALSE
@@ -146,6 +147,7 @@ END Step;
 PROCEDURE (s: Statement) Reset* ;
 BEGIN
   Out.String("mock: reset"); Out.Ln;
+  Db.ResetBindError(s);
   s.row := -1
 END Reset;
 

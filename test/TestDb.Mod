@@ -205,6 +205,33 @@ END TestOpen;
 
 (* ---- Binding by name ---- *)
 
+PROCEDURE StepOnce (s: Db.Statement);
+  VAR row: BOOLEAN;
+BEGIN
+  row := s.Step();
+  Out.String("  Step="); Bool(row); ShowError(conn)
+END StepOnce;
+
+PROCEDURE TestFailedBinds;
+(* Step refuses to run after a failed bind, until a Reset that follows it. *)
+  VAR st: Db.Statement; ok: BOOLEAN; name: ARRAY 400 OF CHAR; i: INTEGER;
+BEGIN
+  Heading("Failed binds");
+  ok := conn.Prepare("SELECT :a + :b", st);
+  st.BindIntByName("aa", 1); st.BindIntByName("bb", 2); st.BindIntByName("b", 2); ShowError(conn);
+  StepOnce(st);                    (* the first error, though the last bind succeeded *)
+  StepOnce(st);                    (* still refused *)
+  st.Reset; StepOnce(st);          (* reported, so forgotten *)
+  st.BindInt(3, 1); st.BindInt(1, 1);
+  st.Reset; StepOnce(st);          (* not reported before the Reset, so kept *)
+  st.Reset; StepOnce(st);
+  FOR i := 0 TO 398 DO name[i] := "n" END; name[399] := 0X;
+  st.BindIntByName(name, 1);
+  i := 0; WHILE conn.msg[i] # 0X DO INC(i) END;
+  Out.String("message for a 399-character name: "); Out.Int(i, 0); Out.String(" characters"); Out.Ln;
+  st.Finalize
+END TestFailedBinds;
+
 PROCEDURE TestBinding;
   VAR ok: BOOLEAN; blob: ARRAY 3 OF CHAR;
 BEGIN
@@ -436,6 +463,7 @@ BEGIN
     Out.String("cannot open mock:test"); Out.Ln; HALT(1)
   END;
   TestBinding;
+  TestFailedBinds;
   TestColumns;
   TestExec;
   TestTypes;

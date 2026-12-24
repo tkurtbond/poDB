@@ -531,6 +531,28 @@ under "Later":
 rejects; `TestPostgres` checks the session's zone, a `timestamptz` given
 at `+02`, and a time stamp bound to a `timestamptz`.
 
+## After Phase 6: `Step` reports a failed bind
+
+A program that uses poDB found (2026-12-24) that every operation clears
+`conn.err`, so a failed bind went unnoticed unless the program checked
+before the next bind or `Step`. The statement then ran with NULL in place of
+the value or, since `Reset` keeps the parameters, with the previous run's
+value. The user decided:
+
+1. **`Step` refuses to run after a failed bind**, returns FALSE and reports
+   the first one. Later binds still clear `conn.err` as before.
+2. **`Reset` forgets the failed bind only after `Step` has reported it**, so
+   that a loop that starts with `Reset` does not lose the error of a bind
+   made before it.
+3. **The message for an unknown name includes the name**, since an error
+   reported at `Step` no longer shows which bind failed.
+
+`Db` keeps the error in `StatementDesc`; a driver calls `SetBindError` where
+a bind fails, `BindFailed` in `Step` and `ResetBindError` in `Reset`.
+
+**Done.** `TestDb` tests it through the mock driver, and `Conformance` with
+each database.
+
 ## Bugs
 
 - **The `GNUmakefile` does not pass pkg-config's flags for libpq and

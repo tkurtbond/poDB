@@ -249,9 +249,13 @@ END Live;
 
 PROCEDURE CheckBind (s: Statement; result: SYSTEM.INT32);
 (* Report a bind that SQLite refused. *)
+  VAR msg: Db.Message;
 BEGIN
-  IF result = sqliteRange THEN SetSqliteError(s.conn, Db.errRange, s.db)
-  ELSIF result # sqliteOk THEN SetSqliteError(s.conn, Db.errSql, s.db)
+  IF result # sqliteOk THEN
+    DbCStrings.Copy(ErrorMessage(s.db), msg);
+    IF result = sqliteRange THEN Db.SetBindError(s, Db.errRange, msg)
+    ELSE Db.SetBindError(s, Db.errSql, msg)
+    END
   END
 END CheckBind;
 
@@ -292,7 +296,7 @@ PROCEDURE (s: Statement) BindBlob* (i: INTEGER; VAR v: ARRAY OF CHAR; n: LONGINT
 BEGIN
   IF Live(s) THEN
     IF (n < 0) OR (n > LEN(v)) OR (n > MAX(SYSTEM.INT32)) THEN
-      Db.SetError(s.conn, Db.errRange, "DbSqlite: BindBlob's length is outside the array")
+      Db.SetBindError(s, Db.errRange, "DbSqlite: BindBlob's length is outside the array")
     ELSIF n = 0 THEN CheckBind(s, BindZeroBlob(s.stmt, i, 0))
     ELSE CheckBind(s, BindBlobValue(s.stmt, i, SYSTEM.ADR(v[0]), ToInt32(n), transient))
     END
@@ -304,11 +308,14 @@ END BindBlob;
 
 PROCEDURE (s: Statement) Step* (): BOOLEAN;
 (* Advance to the next row: TRUE if there is one, FALSE when the statement
-   is done or has failed (then s.conn.err says which). *)
+   is done or has failed (then s.conn.err says which).  If a bind failed, it
+   runs nothing and reports that. *)
   VAR result: SYSTEM.INT32;
 BEGIN
   s.onRow := FALSE;
-  IF Live(s) THEN
+  IF ~Live(s) THEN RETURN FALSE
+  ELSIF Db.BindFailed(s) THEN s.changes := 0; s.conn(Connection).changes := 0
+  ELSE
     IF StatementBusy(s.stmt) = 0 THEN   (* a new run *)
       s.before := TotalChanges(s.db); s.changes := 0
     END;
@@ -332,6 +339,7 @@ PROCEDURE (s: Statement) Reset* ;
 BEGIN
   s.onRow := FALSE; s.changes := 0;
   IF Live(s) THEN
+    Db.ResetBindError(s);
     result := ResetStatement(s.stmt)   (* repeats the last Step's error, already reported *)
   END
 END Reset;

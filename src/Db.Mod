@@ -40,8 +40,13 @@ MODULE Db;
        s.conn := c.
      - Step returns TRUE when a row is available, FALSE when the statement is
        done OR failed; callers check c.err after the loop.
+     - A bind that fails calls Db.SetBindError instead of Db.SetError, which
+       also remembers the statement's first such error.  Step begins with
+       Db.BindFailed, and if that is TRUE it runs nothing and returns FALSE:
+       the error is then in c.err and c.msg, even if later binds succeeded.
      - Reset keeps the parameters' values, so a program binds again only
-       those that change.
+       those that change.  It calls Db.ResetBindError, which forgets a
+       failed bind once Step has reported it, and not before.
      - ColumnText copies into the caller's buffer and truncates if too small;
        ColumnBlob does too, and returns the value's whole length.
      - Changes is the number of rows the statement's last run inserted,
@@ -97,7 +102,10 @@ TYPE
 
   StatementDesc* = RECORD
     conn*: Connection;
-    params*: Params
+    params*: Params;
+    bindErr: INTEGER;       (* the first failed bind's error, or noError *)
+    bindMsg: Message;
+    bindReported: BOOLEAN   (* TRUE once Step has reported bindErr *)
   END;
 
   DateTime* = RECORD
@@ -121,6 +129,36 @@ BEGIN
   c.err := code;
   COPY(msg, c.msg)
 END SetError;
+
+
+(* ---- Failed binds: for drivers ---- *)
+
+PROCEDURE SetBindError* (s: Statement; code: INTEGER; msg: ARRAY OF CHAR);
+(* Report a bind that failed, as SetError does, and remember it for Step if
+   it is the first. *)
+BEGIN
+  SetError(s.conn, code, msg);
+  IF s.bindErr = noError THEN
+    s.bindErr := code; COPY(msg, s.bindMsg); s.bindReported := FALSE
+  END
+END SetBindError;
+
+PROCEDURE BindFailed* (s: Statement): BOOLEAN;
+(* TRUE if a bind has failed, after setting s.conn's error to the first that
+   did.  A driver's Step calls it, and runs nothing if it is TRUE. *)
+BEGIN
+  IF s.bindErr = noError THEN RETURN FALSE END;
+  SetError(s.conn, s.bindErr, s.bindMsg);
+  s.bindReported := TRUE;
+  RETURN TRUE
+END BindFailed;
+
+PROCEDURE ResetBindError* (s: Statement);
+(* Forget a failed bind if BindFailed has reported it.  A driver's Reset
+   calls it. *)
+BEGIN
+  IF s.bindReported THEN s.bindErr := noError; s.bindReported := FALSE END
+END ResetBindError;
 
 
 (* ---- Placeholder translation ---- *)
@@ -392,7 +430,23 @@ END BindBlob;
 
 
 (* ---- Statement: binding by name, written once here ----
-   An unknown name sets conn.err to errRange; check conn.err as usual. *)
+   An unknown name sets conn.err to errRange, and Step then refuses to run
+   the statement. *)
+
+PROCEDURE NoSuchName (s: Statement; name: ARRAY OF CHAR);
+(* Report that s has no parameter called name, which is cut short if the
+   message has no room for it. *)
+  VAR msg: Message; i, k: LONGINT;
+BEGIN
+  msg := "no such parameter name: ";
+  i := 0; k := 0;
+  WHILE msg[i] # 0X DO INC(i) END;
+  WHILE (k < LEN(name)) & (name[k] # 0X) & (i < LEN(msg) - 1) DO
+    msg[i] := name[k]; INC(i); INC(k)
+  END;
+  msg[i] := 0X;
+  SetBindError(s, errRange, msg)
+END NoSuchName;
 
 PROCEDURE (s: Statement) ParamIndex* (name: ARRAY OF CHAR): INTEGER;
 (* 1-based parameter number for name, or 0 if the statement has no such name. *)
@@ -404,35 +458,35 @@ PROCEDURE (s: Statement) BindNullByName* (name: ARRAY OF CHAR);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindNull(i) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindNull(i) END
 END BindNullByName;
 
 PROCEDURE (s: Statement) BindIntByName* (name: ARRAY OF CHAR; v: HUGEINT);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindInt(i, v) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindInt(i, v) END
 END BindIntByName;
 
 PROCEDURE (s: Statement) BindRealByName* (name: ARRAY OF CHAR; v: LONGREAL);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindReal(i, v) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindReal(i, v) END
 END BindRealByName;
 
 PROCEDURE (s: Statement) BindTextByName* (name: ARRAY OF CHAR; v: ARRAY OF CHAR);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindText(i, v) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindText(i, v) END
 END BindTextByName;
 
 PROCEDURE (s: Statement) BindBlobByName* (name: ARRAY OF CHAR; VAR v: ARRAY OF CHAR; n: LONGINT);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindBlob(i, v, n) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindBlob(i, v, n) END
 END BindBlobByName;
 
 
@@ -757,7 +811,7 @@ PROCEDURE (s: Statement) BindDate* (i: INTEGER; d: DateTime);
   VAR text: ARRAY 32 OF CHAR;
 BEGIN
   IF ValidDate(d) THEN FormatDateTime(d, FALSE, text); s.BindText(i, text)
-  ELSE SetError(s.conn, errRange, "not a valid date")
+  ELSE SetBindError(s, errRange, "not a valid date")
   END
 END BindDate;
 
@@ -767,7 +821,7 @@ PROCEDURE (s: Statement) BindDateTime* (i: INTEGER; d: DateTime);
   VAR text: ARRAY 32 OF CHAR;
 BEGIN
   IF ValidDate(d) & ValidTime(d) THEN FormatDateTime(d, TRUE, text); s.BindText(i, text)
-  ELSE SetError(s.conn, errRange, "not a valid date and time")
+  ELSE SetBindError(s, errRange, "not a valid date and time")
   END
 END BindDateTime;
 
@@ -798,21 +852,21 @@ PROCEDURE (s: Statement) BindBoolByName* (name: ARRAY OF CHAR; v: BOOLEAN);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindBool(i, v) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindBool(i, v) END
 END BindBoolByName;
 
 PROCEDURE (s: Statement) BindDateByName* (name: ARRAY OF CHAR; d: DateTime);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindDate(i, d) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindDate(i, d) END
 END BindDateByName;
 
 PROCEDURE (s: Statement) BindDateTimeByName* (name: ARRAY OF CHAR; d: DateTime);
   VAR i: INTEGER;
 BEGIN
   i := IndexOf(s.params, name);
-  IF i = 0 THEN SetError(s.conn, errRange, "no such parameter name") ELSE s.BindDateTime(i, d) END
+  IF i = 0 THEN NoSuchName(s, name) ELSE s.BindDateTime(i, d) END
 END BindDateTimeByName;
 
 PROCEDURE (s: Statement) ColumnBoolByName* (name: ARRAY OF CHAR): BOOLEAN;

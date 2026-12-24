@@ -364,6 +364,52 @@ BEGIN
 END TestErrors;
 
 
+(* ---- Failed binds ---- *)
+
+PROCEDURE Refused (label: ARRAY OF CHAR; s: Db.Statement);
+(* Step s, which should be refused, and print the error. *)
+BEGIN
+  Error(label, s.Step());
+  Out.String("  "); Out.String(conn.msg); Out.Ln
+END Refused;
+
+PROCEDURE TestFailedBinds;
+  VAR s: Db.Statement; before: HUGEINT; ok: BOOLEAN; d: Db.DateTime;
+BEGIN
+  Heading("Failed binds");
+  before := Count();
+  Prepare("INSERT INTO podb_conformance (id, name) VALUES (:id, :name)", s);
+  s.BindTextByName("nmae", "Grace"); s.BindIntByName("id", 55);
+  Check("a later bind succeeds", conn.err = Db.noError);
+  Refused("step after a misspelled name", s);
+  Check("the connection's Changes is 0", conn.Changes() = 0);
+  Refused("step again", s);
+  Check("nothing inserted", Count() = before);
+  s.Reset;
+  s.BindTextByName("name", "Grace");
+  ok := ~s.Step() & (conn.err = Db.noError) & (s.Changes() = 1);
+  Check("runs after Reset", ok);
+  s.Reset;
+  d.year := 2023; d.month := 2; d.day := 30;
+  s.BindDate(2, d); s.BindIntByName("id", 56);
+  s.Reset;
+  Refused("Reset before Step keeps the error", s);
+  Check("no row with the last run's value", Count() = before + 1);
+  s.Finalize;
+  Setup("DELETE FROM podb_conformance WHERE id = 55");
+
+  Prepare("SELECT id FROM podb_conformance WHERE id > :id ORDER BY id", s);
+  s.BindIntByName("id", 0);
+  Check("on a row", s.Step());
+  s.BindIntByName("di", 1);
+  Refused("step from a row", s);
+  Check("then no current row", (s.ColumnInt(0) = 0) & (conn.err = Db.errRange));
+  s.Reset;
+  Check("the first row again after Reset", s.Step() & (s.ColumnInt(0) = 1));
+  s.Finalize
+END TestFailedBinds;
+
+
 (* ---- Reusing a statement ---- *)
 
 PROCEDURE TestReuse;
@@ -851,6 +897,7 @@ BEGIN
   TestText;
   TestTransactions;
   TestErrors;
+  TestFailedBinds;
   TestReuse;
   TestReturning;
   TestChanges;

@@ -73,6 +73,24 @@ bind an unknown name: FALSE err=3
 finalize keeps the error: FALSE err=3
 usable after errors and a second Finalize: ok
 
+== Failed binds
+a later bind succeeds: ok
+step after a misspelled name: FALSE err=3
+  no such parameter name: nmae
+the connection's Changes is 0: ok
+step again: FALSE err=3
+  no such parameter name: nmae
+nothing inserted: ok
+runs after Reset: ok
+Reset before Step keeps the error: FALSE err=3
+  not a valid date
+no row with the last run's value: ok
+on a row: ok
+step from a row: FALSE err=3
+  no such parameter name: di
+then no current row: ok
+the first row again after Reset: ok
+
 == Reuse
   1 Ada
   2 Niklaus

@@ -149,6 +149,11 @@ poDB cannot hide: auto-increment keys, typing, dialect features.
   rewrites them for each database.
 - `Reset` keeps the values bound to the parameters, so bind again only
   those that change.
+- If a bind fails (a misspelled name, an invalid date), `Step` does not run
+  the statement: it returns FALSE, with the first failed bind's error in
+  `conn.err` and `conn.msg`, even if later binds succeeded. So a check after
+  `Step` is enough. To use the statement again, `Reset` it after that
+  `Step`; a `Reset` before it does not clear the error.
 - Every operation sets `conn.err` and `conn.msg`. `Step` returns FALSE both
   when the rows run out and when it fails, so check `conn.err` after a
   stepping loop.

@@ -65,10 +65,11 @@ Oberon-2 has no interfaces, so abstraction is done with type-bound procedures on
 | `conn.Begin() / Commit() / Rollback()` | Transactions |
 | `stmt.BindNull(i)` / `BindInt(i, v)` / `BindReal(i, v)` / `BindText(i, v)` | Bind parameters by number (1-based) |
 | `stmt.BindBlob(i, VAR v, n)` | Bind the `n` bytes `v[0]` … `v[n-1]`, which may include `0X`, as a BLOB (`bytea` on PostgreSQL); `n` outside `0` … `LEN(v)` sets `errRange` |
-| `stmt.BindNullByName(n)` / `BindIntByName(n, v)` / `BindRealByName(n, v)` / `BindTextByName(n, v)` / `BindBlobByName(n, VAR v, len)` | Bind parameters by name (no colon); unknown name sets `conn.err` to `errRange` |
+| `stmt.BindNullByName(n)` / `BindIntByName(n, v)` / `BindRealByName(n, v)` / `BindTextByName(n, v)` / `BindBlobByName(n, VAR v, len)` | Bind parameters by name (no colon); unknown name sets `conn.err` to `errRange`, and `Step` then refuses to run (section 2.4) |
 | `stmt.ParamIndex(name): INTEGER` | 1-based number for a parameter name, or 0 |
 | `Db.Translate(sql, prefix, VAR out, VAR params): BOOLEAN` | Used by drivers: rewrites placeholders to `?1…` or `$1…` and records names |
-| `stmt.Step(): BOOLEAN` | Advance; TRUE if a row is available |
+| `Db.SetBindError(s, code, msg)` / `Db.BindFailed(s): BOOLEAN` / `Db.ResetBindError(s)` | Used by drivers: remember a failed bind, report it in `Step`, forget it in `Reset` (section 2.4) |
+| `stmt.Step(): BOOLEAN` | Advance; TRUE if a row is available; FALSE, running nothing, if a bind failed |
 | `stmt.Reset` / `stmt.Finalize` | Rewind, keeping the parameters' values, or release the statement |
 | `stmt.Changes(): HUGEINT` | Rows the last run inserted, updated or deleted, once `Step` has returned FALSE; 0 before then, after `Reset`, and for any other statement |
 | `stmt.ColumnCount()` / `ColumnName(i, VAR buf)` / `ColumnType(i)` | Result metadata (columns 0-based) |
@@ -93,7 +94,8 @@ Error codes: `noError`, `errConnect`, `errSql`, `errRange`, `errDriver`.
 - Each driver operation begins by setting `c.err := noError`. On failure it sets `c.err` to an `err*` code and `c.msg` to the database's message.
 - `Finalize` and `Close` are the exceptions: they leave `c.err` as it is, so that `Exec` (`Prepare`, `Step`, `Finalize`) can report an error from `Step`, and so that a loop's error survives finalizing its statement.
 - `Step` returns TRUE when a row is available and FALSE when the statement is finished **or** failed. Callers check `c.err` after a stepping loop.
-- `Reset` keeps the parameters' values, so a program binds again only those that change.
+- A failed bind stops the statement from running. The driver reports it with `Db.SetBindError(s, code, msg)`, which sets `c.err` and `c.msg` and also remembers the statement's first such error. A later bind still clears `c.err`, but `Step` begins with `Db.BindFailed(s)`: if that is TRUE, `Step` runs nothing and returns FALSE, with the remembered error in `c.err` and `c.msg`, and the connection's `Changes` is 0. So a check after `Step` finds any failed bind.
+- `Reset` keeps the parameters' values, so a program binds again only those that change. It calls `Db.ResetBindError(s)`, which forgets a failed bind only once `Step` has reported it, so that a `Reset` between the bind and `Step` does not hide the error.
 - `ColumnText` copies into the caller's buffer and truncates if the buffer is too small. `ColumnBlob` does too, and returns the value's whole length.
 - `Changes` counts only the rows the statement itself inserted, updated or deleted, and only once `Step` has returned FALSE. `Reset` sets it back to 0.
 - The connection's `Changes` is set whenever a statement's `Step` returns FALSE at the end of its run: to that statement's `Changes`, or to 0 if the run failed. A statement that fails in `Prepare` never runs and leaves it as it was, so check `Exec`'s result before reading it. `Exec` steps its statement to the end, so a statement with `RETURNING` is counted whole.
@@ -297,6 +299,7 @@ These were decided while planning the implementation (on 2026-10-27):
 - **Booleans, dates and times, and the connection's `Changes`** (2026-10-28): `DateTime`, `BindBool`, `BindDate`, `BindDateTime`, `ColumnBool`, `ColumnDateTime` and their `ByName` forms (section 2.9), and `Connection.Changes`. `Exec` now steps its statement to the end instead of once. The PostgreSQL driver reads a `boolean` as the integer 1 or 0.
 - **`Reset` keeps the parameters, and time zones** (2026-10-28): the SQLite driver's `Reset` no longer clears the parameters, as the PostgreSQL driver's never did (section 2.4). The PostgreSQL driver sets `TimeZone` to `UTC`, and `ColumnDateTime` accepts a zero offset (section 2.9).
 - **`PrepareQuery`** (2026-10-28): queries read a batch at a time through a PostgreSQL cursor (section 2.10).
+- **Failed binds** (2026-12-24): `Step` refuses to run a statement after a failed bind and reports the first one (section 2.4), through `SetBindError`, `BindFailed` and `ResetBindError`. Before, the next bind or `Step` cleared the error and the statement ran without the value. The message for an unknown parameter name now includes the name.
 - **`Db.Open`** checks the scheme's length before copying it, rejects a URL with no scheme, sets `lastError` to `""` on success, and sets it to a message if a driver returns NIL without one.
 
 `examples/DbDemo.Mod` differs from `doc/DbDemo.Mod` only in its use of `HUGEINT`, in taking an optional URL from the command line, in importing both drivers, and in deleting the table's rows first so that it can run twice on one file.

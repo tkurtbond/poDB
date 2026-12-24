@@ -62,18 +62,39 @@ mock: bind null 2
   err=0
 mock: bind blob 1 = 1 0 255
   err=0
-  err=3 msg=no such parameter name
-  err=3 msg=no such parameter name
-  err=3 msg=no such parameter name
+  err=3 msg=no such parameter name: zz
+  err=3 msg=no such parameter name: zz
+  err=3 msg=no such parameter name: A
 mock: finalize
 mock: prepare SELECT ?1 + ?2
 positional prepare: TRUE  err=0
 mock: bind int 2 = 7
   err=0
   err=3 msg=mock: no such parameter
-  err=3 msg=no such parameter name
+  err=3 msg=no such parameter name: x
 mock: finalize
 mixed prepare: FALSE st = NIL: TRUE  err=2 msg=mock: bad placeholders
+
+== Failed binds
+mock: prepare SELECT ?1 + ?2
+mock: bind int 2 = 2
+  err=0
+mock: step refused
+  Step=FALSE  err=3 msg=no such parameter name: aa
+mock: step refused
+  Step=FALSE  err=3 msg=no such parameter name: aa
+mock: reset
+mock: step
+  Step=FALSE  err=0
+mock: bind int 1 = 1
+mock: reset
+mock: step refused
+  Step=FALSE  err=3 msg=mock: no such parameter
+mock: reset
+mock: step
+  Step=FALSE  err=0
+message for a 399-character name: 255 characters
+mock: finalize
 
 == Columns by name
 mock: prepare SELECT
@@ -172,9 +193,9 @@ mock: bind text 2 = 2026-01-01
   err=3 msg=not a valid date and time
   err=3 msg=not a valid date and time
   err=3 msg=not a valid date and time
-  err=3 msg=no such parameter name
-  err=3 msg=no such parameter name
-  err=3 msg=no such parameter name
+  err=3 msg=no such parameter name: zz
+  err=3 msg=no such parameter name: zz
+  err=3 msg=no such parameter name: zz
 mock: finalize
 reading:
 mock: prepare SELECT

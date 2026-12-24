@@ -457,7 +457,7 @@ PROCEDURE SetValue (s: Statement; i: INTEGER; v: Text; length: LONGINT; format: 
 BEGIN
   IF Live(s) THEN
     IF (i < 1) OR (i > s.params.n) THEN
-      Db.SetError(s.conn, Db.errRange, "DbPostgres: no such parameter")
+      Db.SetBindError(s, Db.errRange, "DbPostgres: no such parameter")
     ELSE
       s.value[i - 1] := v; s.length[i - 1] := ToInt32(length); s.format[i - 1] := format
     END
@@ -507,7 +507,7 @@ PROCEDURE (s: Statement) BindBlob* (i: INTEGER; VAR v: ARRAY OF CHAR; n: LONGINT
   VAR t: Text; k: LONGINT;
 BEGIN
   IF (n < 0) OR (n > LEN(v)) OR (n > MAX(SYSTEM.INT32)) THEN
-    IF Live(s) THEN Db.SetError(s.conn, Db.errRange, "DbPostgres: BindBlob's length is outside the array") END
+    IF Live(s) THEN Db.SetBindError(s, Db.errRange, "DbPostgres: BindBlob's length is outside the array") END
   ELSE
     IF n = 0 THEN NEW(t, 1) ELSE NEW(t, n) END;   (* so that t[0] exists *)
     FOR k := 0 TO n - 1 DO t[k] := v[k] END;
@@ -624,9 +624,14 @@ PROCEDURE (s: Statement) Step* (): BOOLEAN;
    is done or has failed (then s.conn.err says which).  The first Step after
    Prepare or Reset sends the statement to the server (or opens its cursor);
    a Step that runs off the end of a chunk of rows reads (or fetches) the
-   next. *)
+   next.  If a bind failed, it runs nothing and reports that. *)
 BEGIN
   IF ~Live(s) THEN RETURN FALSE END;
+  IF Db.BindFailed(s) THEN
+    s.row := s.rows;   (* no current row *)
+    s.changes := 0; s.conn(Connection).changes := 0;
+    RETURN FALSE
+  END;
   IF ~s.executed THEN
     IF s.batch > 0 THEN Declare(s) ELSE Run(s) END
   END;
@@ -643,6 +648,7 @@ PROCEDURE (s: Statement) Reset* ;
    their values until they are bound again. *)
 BEGIN
   IF Live(s) THEN
+    Db.ResetBindError(s);
     Discard(s); CloseCursor(s);
     s.executed := FALSE; s.done := FALSE; s.row := -1; s.rows := 0; s.changes := 0
   END
