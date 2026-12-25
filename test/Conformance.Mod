@@ -4,17 +4,23 @@ MODULE Conformance;
 
      Conformance sqlite::memory:
      Conformance 'postgres:///podb_test?host=/path/to/socket&user=podb'
+     Conformance embersql:test.fdb
 
-   It imports both drivers, so the URL alone picks the driver.
+   It imports every driver, so the URL alone picks the driver.
 
-   It uses only SQL that SQLite and PostgreSQL both accept (design, section
-   4), works in tables of its own, podb_conformance, podb_blobs (BYTEA is
+   It uses SQL that every database accepts (design, section 4) where there is
+   any.  Every SELECT has a FROM, which EmberSQL needs, and a column whose
+   name is printed is named in double quotes, since otherwise EmberSQL gives
+   it in upper case.  The few statements that EmberSQL needs in another form
+   are chosen by the variable embersql.
+
+   It works in tables of its own, podb_conformance, podb_blobs (BYTEA is
    PostgreSQL's BLOB type, and a name SQLite accepts) and podb_types, and
-   prints one line per
-   case, which make compares with Conformance.expected.  Error messages
-   differ between databases, so it prints error codes, never messages. *)
+   prints one line per case, which make compares with Conformance.expected.
+   Error messages differ between databases, so it prints error codes, never
+   messages. *)
 
-IMPORT Db, Out, Args, DbSqlite, DbPostgres;
+IMPORT Db, Out, Args, DbSqlite, DbPostgres, DbEmbersql;
 
 CONST
   table = "podb_conformance";
@@ -22,6 +28,7 @@ CONST
 VAR
   url: ARRAY 256 OF CHAR;
   conn: Db.Connection;
+  embersql: BOOLEAN;   (* the database is EmberSQL's *)
 
 
 (* ---- Output helpers ---- *)
@@ -97,6 +104,32 @@ BEGIN
 END TextOf;
 
 
+PROCEDURE IsEmbersql (url: ARRAY OF CHAR): BOOLEAN;
+(* TRUE if url's scheme is embersql *)
+  VAR scheme: ARRAY 10 OF CHAR; i: INTEGER;
+BEGIN
+  scheme := "embersql:"; i := 0;
+  WHILE (scheme[i] # 0X) & (url[i] = scheme[i]) DO INC(i) END;
+  RETURN scheme[i] = 0X
+END IsEmbersql;
+
+PROCEDURE CreateTable;
+(* Create the table, after dropping one that an earlier run left. *)
+  VAR s: Db.Statement; exists: BOOLEAN;
+BEGIN
+  IF embersql THEN   (* it has no IF EXISTS and no TEXT *)
+    Prepare("SELECT 1 FROM rdb$relations WHERE rdb$relation_name = 'PODB_CONFORMANCE'", s);
+    exists := s.Step();
+    s.Finalize;
+    IF exists THEN Setup("DROP TABLE podb_conformance") END;
+    Setup("CREATE TABLE podb_conformance (id INTEGER PRIMARY KEY, name VARCHAR(200), n BIGINT, r DOUBLE PRECISION)")
+  ELSE
+    Setup("DROP TABLE IF EXISTS podb_conformance");
+    Setup("CREATE TABLE podb_conformance (id INTEGER PRIMARY KEY, name TEXT, n BIGINT, r DOUBLE PRECISION)")
+  END
+END CreateTable;
+
+
 (* ---- Creating, inserting, selecting, updating, deleting ---- *)
 
 PROCEDURE TestBasics;
@@ -157,7 +190,7 @@ PROCEDURE TestColumns;
   VAR s: Db.Statement; i: INTEGER; v: HUGEINT; text: ARRAY 64 OF CHAR;
 BEGIN
   Heading("Columns");
-  Prepare("SELECT id, name, n, r FROM podb_conformance WHERE id = 1", s);
+  Prepare('SELECT id AS "id", name AS "name", n AS "n", r AS "r" FROM podb_conformance WHERE id = 1', s);
   Out.String("ColumnCount="); Out.Int(s.ColumnCount(), 0); Out.String(" names=");
   FOR i := 0 TO s.ColumnCount() - 1 DO
     s.ColumnName(i, text);
@@ -346,14 +379,14 @@ BEGIN
   Error("no such column", ok);
   ok := conn.Prepare("SELECT * FROM podb_nosuch", s);
   Error("no such table", ok);
-  ok := conn.Prepare("SELECT 1; SELECT 2", s);
+  ok := conn.Prepare("SELECT id FROM podb_conformance; SELECT id FROM podb_conformance", s);
   Error("two statements", ok);
   Prepare("SELECT name FROM podb_conformance WHERE id = ?", s);
   s.BindInt(2, 1);
   Error("bind parameter 2 of 1", FALSE);
   s.BindInt(0, 1);
   Error("bind parameter 0", FALSE);
-  s.BindText(1, "x");
+  s.BindInt(1, 1);
   Error("bind parameter 1", FALSE);
   s.BindIntByName("x", 1);
   Error("bind an unknown name", FALSE);
@@ -468,7 +501,11 @@ PROCEDURE TestChanges;
   VAR s: Db.Statement; ok: BOOLEAN; rows: HUGEINT;
 BEGIN
   Heading("Changes");
-  Changes("insert", "INSERT INTO podb_conformance (id, name) VALUES (70, 'c'), (71, 'c'), (72, 'c')");
+  IF embersql THEN
+    Changes("insert", "INSERT INTO podb_conformance (id, name) SELECT id + 60, 'c' FROM podb_conformance WHERE id IN (10, 11, 12)")
+  ELSE
+    Changes("insert", "INSERT INTO podb_conformance (id, name) VALUES (70, 'c'), (71, 'c'), (72, 'c')")
+  END;
   Changes("update 3", "UPDATE podb_conformance SET n = 7 WHERE name = 'c'");
   Changes("update none", "UPDATE podb_conformance SET n = 7 WHERE id < 0");
   Changes("select", "SELECT id FROM podb_conformance WHERE id < 0");
@@ -523,7 +560,11 @@ PROCEDURE TestConnectionChanges;
   VAR s: Db.Statement; ok: BOOLEAN;
 BEGIN
   Heading("The connection's Changes");
-  ConnectionChanges("insert 3", "INSERT INTO podb_conformance (id, name) VALUES (80, 'd'), (81, 'd'), (82, 'd')");
+  IF embersql THEN
+    ConnectionChanges("insert 3", "INSERT INTO podb_conformance (id, name) SELECT id + 70, 'd' FROM podb_conformance WHERE id IN (10, 11, 12)")
+  ELSE
+    ConnectionChanges("insert 3", "INSERT INTO podb_conformance (id, name) VALUES (80, 'd'), (81, 'd'), (82, 'd')")
+  END;
   ConnectionChanges("update none", "UPDATE podb_conformance SET n = 1 WHERE id < 0");
   ConnectionChanges("update 3 returning", "UPDATE podb_conformance SET n = 1 WHERE name = 'd' RETURNING id");
   ConnectionChanges("a duplicate key", "INSERT INTO podb_conformance (id, name) VALUES (80, 'd')");
@@ -573,10 +614,10 @@ BEGIN
   Setup("CREATE TABLE podb_types (id INTEGER PRIMARY KEY, b BOOLEAN, d DATE, t TIMESTAMP)");
   Prepare("INSERT INTO podb_types (id, b, d, t) VALUES (:id, :b, :d, :t)", s);
   SetDateTime(d, 2026, 10, 28, 9, 9, 9, 9);   (* BindDate ignores the time *)
-  SetDateTime(t, 2026, 10, 28, 14, 30, 5, 250);
+  SetDateTime(t, 2026, 10, 28, 14, 30, 5, 300);
   InsertTypes(s, 1, TRUE, d, t);
   SetDateTime(d, 1, 1, 1, 0, 0, 0, 0);
-  SetDateTime(t, 9999, 12, 31, 23, 59, 59, 999999);
+  SetDateTime(t, 9999, 12, 31, 23, 59, 59, 999900);
   InsertTypes(s, 2, FALSE, d, t);
   SetDateTime(d, 2024, 2, 29, 0, 0, 0, 0);
   SetDateTime(t, 2000, 1, 2, 3, 4, 5, 0);
@@ -614,17 +655,31 @@ BEGIN
   Check("compared with a bound boolean and date", ok);
 
   Prepare("SELECT id FROM podb_types WHERE t > ? ORDER BY id", s);
-  SetDateTime(t, 2026, 10, 28, 14, 30, 5, 249); s.BindDateTime(1, t);
+  SetDateTime(t, 2026, 10, 28, 14, 30, 5, 200); s.BindDateTime(1, t);
   ok := s.Step() & (s.ColumnInt(0) = 1) & s.Step() & (s.ColumnInt(0) = 2) & ~s.Step();
   s.Finalize;
   Check("compared with a bound time stamp", ok);
 
-  Prepare("SELECT 1 = 1, 1 = 0", s);
+  (* EmberSQL keeps multiples of 100 microseconds, and refuses others *)
+  Prepare("UPDATE podb_types SET t = ? WHERE id = 1", s);
+  SetDateTime(t, 2026, 10, 28, 14, 30, 5, 250); s.BindDateTime(1, t);
+  IF embersql THEN ok := (conn.err = Db.errRange) & ~s.Step() & (conn.err = Db.errRange)
+  ELSE ok := ~s.Step() & (conn.err = Db.noError)
+  END;
+  s.Finalize;
+  IF embersql THEN SetDateTime(t, 2026, 10, 28, 14, 30, 5, 300) END;
+  Prepare("SELECT t FROM podb_types WHERE id = 1", s);
+  ok := ok & s.Step();
+  IF ok THEN s.ColumnDateTime(0, d); ok := d.microsecond = t.microsecond END;
+  s.Finalize;
+  Check("single microseconds are kept or refused, not lost", ok);
+
+  Prepare("SELECT 1 = 1, 1 = 0 FROM podb_types WHERE id = 1", s);
   ok := s.Step() & s.ColumnBool(0) & ~s.ColumnBool(1) & (s.ColumnInt(0) = 1) & (s.ColumnType(1) = Db.typeInt);
   s.Finalize;
   Check("a comparison reads as 1 or 0", ok);
 
-  Prepare("SELECT 'abc'", s);
+  Prepare("SELECT 'abc' FROM podb_types WHERE id = 1", s);
   Prepare("UPDATE podb_types SET d = ? WHERE id = 1", s2);
   SetDateTime(d, 2026, 2, 30, 0, 0, 0, 0);
   s2.BindDate(1, d);
@@ -654,7 +709,9 @@ PROCEDURE TestBlobs;
       n: LONGINT; ok: BOOLEAN;
 BEGIN
   Heading("BLOBs");
-  Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BYTEA)");
+  IF embersql THEN Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BLOB)")
+  ELSE Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BYTEA)")
+  END;
   blob[0] := 0X; blob[1] := 1X; blob[2] := 0FFX; blob[3] := 0X; blob[4] := "A";
   blob[5] := "\"; blob[6] := "'"; blob[7] := 0X;
   Prepare("INSERT INTO podb_blobs (id, b) VALUES (:id, :b)", s);
@@ -713,7 +770,7 @@ END TestBlobs;
 PROCEDURE Series (VAR s: Db.Statement);
 (* Prepare a select of the 250 rows 1 .. 250, more than a PostgreSQL chunk. *)
 BEGIN
-  Prepare("WITH RECURSIVE series (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 250) SELECT i FROM series", s)
+  Prepare("WITH RECURSIVE series (i) AS (SELECT id FROM podb_conformance WHERE id = 1 UNION ALL SELECT i + 1 FROM series WHERE i < 250) SELECT i FROM series", s)
 END Series;
 
 PROCEDURE ShowSum (label: ARRAY OF CHAR; rows, sum: HUGEINT);
@@ -777,7 +834,7 @@ BEGIN
   a.Finalize;
   Check("finalized halfway, then a count", Count() >= 0);
   Check("Exec of a long result",
-    conn.Exec("WITH RECURSIVE series (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 250) SELECT i FROM series"))
+    conn.Exec("WITH RECURSIVE series (i) AS (SELECT id FROM podb_conformance WHERE id = 1 UNION ALL SELECT i + 1 FROM series WHERE i < 250) SELECT i FROM series"))
 END TestLong;
 
 
@@ -786,7 +843,7 @@ END TestLong;
 PROCEDURE Query (rows: LONGINT; VAR s: Db.Statement);
 (* PrepareQuery a select of the rows 1 .. ?, read rows at a time. *)
 BEGIN
-  IF ~conn.PrepareQuery("WITH RECURSIVE series (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < ?) SELECT i AS n FROM series", rows, s) THEN
+  IF ~conn.PrepareQuery('WITH RECURSIVE series (i) AS (SELECT id FROM podb_conformance WHERE id = 1 UNION ALL SELECT i + 1 FROM series WHERE i < ?) SELECT i AS "n" FROM series', rows, s) THEN
     Out.String("PrepareQuery failed: "); Out.String(conn.msg); Out.Ln;
     HALT(1)
   END
@@ -888,8 +945,8 @@ BEGIN
     Out.String("cannot open the database: "); Out.String(Db.lastError); Out.Ln;
     HALT(1)
   END;
-  Setup("DROP TABLE IF EXISTS podb_conformance");
-  Setup("CREATE TABLE podb_conformance (id INTEGER PRIMARY KEY, name TEXT, n BIGINT, r DOUBLE PRECISION)");
+  embersql := IsEmbersql(url);
+  CreateTable;
   TestBasics;
   TestColumns;
   TestRoundTrips;

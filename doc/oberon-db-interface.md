@@ -2,7 +2,7 @@
 
 **Goal:** write application code once against a single interface, start development on SQLite, and move to PostgreSQL later by changing little more than the connection URL.
 
-**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
+**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. A third driver, `DbEmbersql`, was added on 2026-12-25. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
 
 ---
 
@@ -23,8 +23,8 @@ The repository for poc (`tkurtbond/peaseblossom`) describes an Oberon-2 compiler
 The design has three layers.
 
 1. **`Db`**: abstract types and a driver registry. Application code imports only this (plus the driver modules it wants linked in).
-2. **Drivers** (`DbSqlite`, `DbPostgres`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
-3. **Native client libraries**: `libsqlite3` and `libpq`, reached through poc's C-call mechanism.
+2. **Drivers** (`DbSqlite`, `DbPostgres`, `DbEmbersql`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
+3. **Native client libraries**: `libsqlite3`, `libpq` and `libembersql`, reached through poc's C-call mechanism.
 
 ### 2.1 Connection URLs
 
@@ -35,6 +35,8 @@ sqlite::memory:
 sqlite:///:memory:
 postgres://user:pw@host:5432/dbname
 postgresql:///dbname?host=/path/to/socket/dir
+embersql:relative/file.fdb
+embersql:///path/to/file.fdb
 ```
 
 `Db.Open(url, conn)` reads the scheme before the first `:`, finds the registered driver, and hands the full URL to that driver's `Open`.
@@ -135,7 +137,7 @@ Named parameters are written once, in `Db`, so the drivers get them without extr
 
 Not handled: PostgreSQL operators that contain a question mark (some JSONB operators, such as `?|`). Avoid those in SQL that goes through `Db`, or use the equivalent functions (`jsonb_exists_any`).
 
-SQLite supports `:name` natively, but the translation is used for both backends so that the rules are identical.
+SQLite supports `:name` natively, but the translation is used for both backends so that the rules are identical. The EmberSQL driver does not use it, because Firebird knows no numbered placeholders. EmberSQL takes `?` and `:name` itself, and the driver fills `s.params` from its list and applies the same limits. One rule differs: EmberSQL ignores case in a parameter's name, so `:a` and `:A` are one parameter, under the name written first.
 
 ### 2.7 Why are parameters 1-based and columns 0-based?
 
@@ -157,7 +159,7 @@ id := st.ColumnIntByName("id");
 
 Like binding by name, these are written once in `Db`, on top of two driver methods: `ColumnCount` and `ColumnName`. `ColumnIndex(name)` searches the column names and the typed reader then calls the driver's numbered reader.
 
-- **Case-insensitive matching.** PostgreSQL folds unquoted names to lower case, while SQLite keeps them as written (`SELECT Id` gives a column called `Id` in SQLite and `id` in PostgreSQL). Case-insensitive matching means the same program works on both.
+- **Case-insensitive matching.** PostgreSQL folds unquoted names to lower case, while SQLite keeps them as written (`SELECT Id` gives a column called `Id` in SQLite and `id` in PostgreSQL). Case-insensitive matching means the same program works on both, and on EmberSQL, which gives an unquoted name in upper case.
 - **Duplicate names.** If a join returns two columns with the same name, the first one is used. Alias the columns in the SQL (`a.id AS a_id`) if you need both.
 - **Errors.** An unknown name sets `conn.err` to `errRange` and returns 0 or an empty string. `ColumnTypeByName` returns `typeNull` in that case, so check `conn.err` to tell that apart from a real NULL column.
 - **Cost.** Each by-name call searches the column names. That is fine for ordinary use. In a loop over a large result, call `ColumnIndex` once before the loop and use the numbered readers inside it.
@@ -225,6 +227,24 @@ By default libpq returns the whole result set at once. The driver asks instead f
 
 A `PrepareQuery` statement avoids that. Each `FETCH` finishes before `Step` returns, so the connection is free for other statements between batches, and stopping early reads nothing more. Its cursor is closed with `PQclosePortal`, not the SQL `CLOSE`: like `PQclosePrepared`, it works in a failed transaction, and it does nothing if the transaction's end has already closed the cursor, where `CLOSE` would fail and abort the program's next transaction. The `DECLARE` is prepared alongside the query itself because a `DECLARE`'s description has no columns.
 
+### EmberSQL (Firebird embedded)
+
+| `Db` operation | EmberSQL C API |
+|---|---|
+| `Open` | `ember_open` |
+| `Prepare` | `ember_prepare` with the SQL as it is, then `ember_parameter_count` and `ember_parameter_name` to fill `s.params`, and `ember_bind_null` for each parameter |
+| `Bind*` | By `ember_parameter_type`: `ember_bind_int64`, `_bool`, `_double`, `_number`, `_text`, `_blob`, or `_from_text` for a date, a time stamp and any other type given as text |
+| `Step` | `ember_step`, after an `ember_reset` if the last run is over |
+| `Changes` | `ember_changes`, once `ember_step` has given `EMBER_DONE` |
+| `ColumnCount` / `ColumnName` | `ember_column_count` / `ember_column_name` |
+| `Column*` | `ember_column_type`, and `ember_column_text` or `ember_column_blob`; numbers are parsed from text, and a `BOOLEAN` reads as `1` or `0` |
+| `ColumnDateTime` | As `Db` does it, except that a `TIMESTAMP WITH TIME ZONE` is read with `ember_column_datetime` and converted to UTC |
+| `Reset` / `Finalize` | `ember_reset` / `ember_finalize`. Outside a transaction this commits a statement that changed something and is still on a row, so it can fail |
+| `Close` | `ember_finalize` for each statement still open, then `ember_close` |
+| Error messages | `ember_errmsg` |
+
+EmberSQL never converts or rounds, so the driver converts, but only where the result is exact: an integer to a `DOUBLE PRECISION` that can hold it, 1 or 0 to a `BOOLEAN`, a real number to the shortest decimal that reads back the same. Anything else fails when it is bound, with `errRange` if the type cannot hold the value and `errSql` if the type is wrong. Rows are computed as `Step` asks for them, so `Db`'s own `PrepareQuery` suits it.
+
 ODBC (for example unixODBC) is an alternative single driver that could cover both databases, at the cost of an extra layer and driver-manager configuration.
 
 ## 4. Portability limits a wrapper cannot remove
@@ -235,6 +255,7 @@ ODBC (for example unixODBC) is an alternative single driver that could cover bot
 - **Integer width.** The interface uses `HUGEINT` for integer values, which is 64 bits in poc under both size models, as are both databases' largest integers.
 - **Reading a value as the wrong type.** SQLite converts any value to the type asked for: `ColumnInt` of the text `'abc'` is 0, with no error. The PostgreSQL driver parses the value's text, so `ColumnInt` of text that is not a number is 0 with `errRange`. Both truncate a real number toward zero for `ColumnInt`.
 - **Dialect features.** Date and time functions, upsert syntax (`ON CONFLICT`), and concurrency and locking behaviour differ. Stay within the common SQL subset, or isolate dialect-specific statements in one module.
+- **EmberSQL's SQL.** Firebird has no `TEXT`, `BYTEA`, `LIMIT`, `IF [NOT] EXISTS`, `VALUES` with several rows, or `SELECT` without `FROM`. A time stamp holds only multiples of 100 microseconds, and any other is refused. A table made in a transaction can be used only after `Commit`, and `Commit` is refused while a statement still has rows to give. The repository's `README.md` lists what to write instead.
 - **Concurrency.** SQLite allows one writer at a time. PostgreSQL's multi-user behaviour may expose problems that never appear in single-user SQLite testing.
 - **Result streaming.** The PostgreSQL driver streams a result in chunks, but only while the program runs no other statement on the connection. A statement run during a loop over another's rows makes the driver read the rest of the outer result into memory. For a very large result, use `conn.PrepareQuery` (section 2.10) or a second connection for the inner statements. `Reset` or `Finalize` partway through a `Prepare`d statement's result still reads and discards the rest of it.
 
@@ -253,8 +274,9 @@ Both are the original design and are not built. The implementation is elsewhere 
 | `src/DbCStrings.Mod` | Copies a C string into an Oberon buffer, for the drivers |
 | `src/DbSqlite.Mod` | The SQLite driver |
 | `src/DbPostgres.Mod`, `src/DbPostgres.c` | The PostgreSQL driver, and its C part (`snprintf`, `strtoll`, the notice processor) |
+| `src/DbEmbersql.Mod`, `src/DbEmbersql.c` | The EmberSQL driver, and its C part (numbers as text, time zones) |
 | `examples/DbDemo.Mod` | `DbDemo`, started as a copy of `doc/DbDemo.Mod` |
-| `test/` | `Db`'s unit tests (on a mock driver), the conformance test both drivers pass, and the PostgreSQL test cluster's scripts |
+| `test/` | `Db`'s unit tests (on a mock driver), the conformance test every driver passes, tests of what only one driver does, and the PostgreSQL test cluster's scripts |
 
 ## 6. State of the implementation
 
@@ -262,16 +284,17 @@ The three steps that were planned here are done: `DbSqlite` was written first an
 
 ### 6.1 Building and linking
 
-poDB is built as three poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`) and `db-postgres` (`DbPostgres`). The driver libraries are built with `-link -lsqlite3` and `-link -lpq`, which poc records, so a program that uses them is linked with the C library without naming it:
+poDB is built as four poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`), `db-postgres` (`DbPostgres`) and `db-embersql` (`DbEmbersql`). The driver libraries are built with `-link -lsqlite3`, `-link -lpq` and `-link -lembersql`, which poc records, so a program that uses them is linked with the C library without naming it:
 
 ```
 poc -library db src/Db.Mod src/DbCStrings.Mod
 poc -library-path . -link -lsqlite3 -library db-sqlite src/DbSqlite.Mod
 poc -library-path . -link -lpq -library db-postgres src/DbPostgres.Mod
+poc -library-path . -link -lembersql -library db-embersql src/DbEmbersql.Mod
 poc -library-path <dir> DbDemo.Mod
 ```
 
-poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
+poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`, `EMBERSQL_FLAGS`), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
 
 ### 6.2 Decisions
 
@@ -281,11 +304,12 @@ These were decided while planning the implementation (on 2026-10-27):
 |---|---|
 | D1 | 64-bit integer values are `HUGEINT` in the public interface: `BindInt`, `BindIntByName`, `ColumnInt`, `ColumnIntByName`. `LONGINT` is only 32 bits under poc's default size model. |
 | D2 | SQLite URLs are `sqlite:<path>`: `sqlite:demo.db` is relative, `sqlite:///abs/file.db` is absolute, and `sqlite::memory:` or `sqlite:///:memory:` is an in-memory database. |
-| D3 | There are three poc libraries, `db`, `db-sqlite` and `db-postgres`, so a program that uses one database does not link the other's C library. |
+| D3 | There is one poc library for `Db` and one for each driver, so a program that uses one database does not link the other's C library. |
 | D4 | Parameters are numbered from 1 and columns from 0, as in section 2.7. |
 | D5 | Each PostgreSQL prepared statement gets a name unique on its connection, and `Finalize` deallocates it with `PQclosePrepared` (libpq 17 or later). |
 | D6 | PostgreSQL parameters and results use text format. |
 | D7 | `doc/Db.Mod` and `doc/DbDemo.Mod` stay unchanged as part of the design, except for a note at the top of each (2026-12-10) that says so and points to its working copy and to section 6.3. |
+| D8 | Decided on 2026-12-24 for the EmberSQL driver: the scheme is `embersql:`; time stamps finer than 100 microseconds are refused with `errRange`; column names stay as Firebird gives them, in upper case unless quoted; and one `Conformance` serves every driver. |
 
 ### 6.3 Where `src/Db.Mod` differs from `doc/Db.Mod`
 

@@ -64,7 +64,7 @@ Reading the code turned up these further problems. Phase 1 fixes them.
 
 ## Decisions
 
-The user decided all of them on 2026-10-27.
+The user decided D1 to D7 on 2026-10-27.
 `AGENTS.md`, "Decisions", records the decided ones.
 
 | # | Question | Decision |
@@ -76,6 +76,7 @@ The user decided all of them on 2026-10-27.
 | D5 | PostgreSQL prepared-statement names | **Decided:** each statement gets a unique name per connection (`podb_1`, `podb_2`, ...), and `Finalize` deallocates it (with `PQclosePrepared`; see Phase 4). A single unnamed statement would be replaced by the next `Prepare`. |
 | D6 | PostgreSQL parameter and result format | **Decided: text** for both. `BindInt` and `BindReal` format the value as text, and `ColumnInt` and `ColumnReal` parse it. The server infers each parameter's type, and every column type can be read, at least as text. Binary would need exact types for every parameter and a decoder for every result type. libpq sets the format per parameter, so a later `BindBlob` can use binary for its parameters alone. |
 | D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. On 2026-12-10 a note was added at the top of each saying it is the original and pointing to its working copy. |
+| D8 | The EmberSQL driver | **Decided on 2026-12-24**; see "After Phase 6: the EmberSQL driver". |
 
 ## Phase 0: Scaffolding
 
@@ -552,6 +553,54 @@ a bind fails, `BindFailed` in `Step` and `ResetBindError` in `Reset`.
 
 **Done.** `TestDb` tests it through the mock driver, and `Conformance` with
 each database.
+
+## After Phase 6: the EmberSQL driver
+
+EmberSQL is a plain C library over Firebird 5's embedded engine. A trial on
+2026-12-24 found it a good fit for `Db`, and better than Firebird's own C
+API, which would mean writing again what EmberSQL does. The user decided:
+
+1. **The scheme is `embersql:`**, with the path as in D2. `firebird:` is kept
+   for a driver for Firebird servers.
+2. **A time stamp finer than 100 microseconds is refused** with `errRange`,
+   as EmberSQL does. Firebird cannot store it, and nothing should be lost
+   silently.
+3. **Column names stay as Firebird gives them**: upper case, unless they are
+   in double quotes. A quoted alias (`id AS "id"`) reads the same on every
+   database.
+4. **`Conformance` stays one program.** Most of its SQL was changed to what
+   every database accepts. The rest is chosen by the URL's scheme: creating
+   and dropping the table, `BYTEA`, and `VALUES` with several rows.
+5. **The build finds EmberSQL with `pkg-config`**, and leaves `db-embersql`
+   out without it.
+
+What the driver does that the others do not:
+
+- It passes the SQL as it is, not through `Db.Translate`, whose `?1` Firebird
+  rejects. `s.params` comes from EmberSQL's own list of parameters, held to
+  `Translate`'s rules: at most 64, names up to 31 characters, `?` and `:name`
+  not mixed.
+- It converts a bound value to the parameter's type where that is exact, and
+  binds NULL to every parameter at first, since EmberSQL refuses to run with
+  one that has no value.
+- It never passes a BLOB's value as text, which EmberSQL takes for
+  hexadecimal.
+- `Close` finalizes the statements still open. `ember_close` does nothing
+  while there are any.
+
+**Done.** `Conformance` gives the same output as with SQLite and PostgreSQL,
+under both size models, and `TestEmbersql` tests the rest, also under
+valgrind. Firebird and ICU cause over a hundred reports there, so
+`test/valgrind-embersql.sh` fails only on those that go through the driver
+and not through their libraries. A leak planted in `Finalize` is found. Not
+covered: several processes using one file.
+
+Valgrind seemed to hang at first. It was downloading debug information from
+Fedora's debuginfod server, and `check-valgrind` now stops it from doing so.
+
+`DbDemo` does not run on EmberSQL, because of `CREATE TABLE IF NOT EXISTS`
+and `TEXT`. It was left as it is, a program that moves from SQLite to
+PostgreSQL unchanged.
 
 ## Bugs
 

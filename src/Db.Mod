@@ -17,8 +17,9 @@ MODULE Db;
    A driver's Prepare passes the SQL through Db.Translate, which rewrites
    every placeholder to the numbered form the database wants ("?" gives ?1,
    ?2 ... for SQLite; "$" gives $1, $2 ... for PostgreSQL) and records the
-   parameter names in s.params.  A name that occurs several times shares one
-   parameter number.  The ByName binders are written once here, on top of the
+   parameter names in s.params.  (DbEmbersql does not: its database knows
+   both styles, and it fills s.params from what the database found.)  A name
+   that occurs several times shares one parameter number.  The ByName binders are written once here, on top of the
    numbered binders, so drivers implement only the numbered ones.
 
    Result columns can be read by 0-based number (ColumnInt(0)) or by name

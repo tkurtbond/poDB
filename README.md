@@ -9,6 +9,8 @@ the connection URL and the driver it imports.
   `:name`, and columns read by number or by name.
 - `DbSqlite`: the SQLite driver, on `libsqlite3`.
 - `DbPostgres`: the PostgreSQL driver, on `libpq`.
+- `DbEmbersql`: the EmberSQL driver, on `libembersql`, which runs Firebird's
+  engine inside the program on a database file.
 
 The design, and the reasons for it, are in
 [`doc/oberon-db-interface.md`](doc/oberon-db-interface.md).
@@ -21,6 +23,9 @@ The design, and the reasons for it, are in
 - For `DbPostgres`: libpq 17 or later and its development files
   (`libpq-devel`). The driver uses `PQclosePrepared`, which libpq 17 added.
   Without them the build leaves `DbPostgres` out (see below).
+- For `DbEmbersql`: EmberSQL 0.1.0, installed with its `make install`, and
+  Firebird 5, which EmberSQL loads. Without EmberSQL the build leaves
+  `DbEmbersql` out.
 - For `make check-postgres`: `postgresql-server`, for `initdb` and `pg_ctl`.
   The tests make and run a private cluster of their own, under `build/`.
 - For `make check-valgrind`: valgrind.
@@ -35,7 +40,7 @@ make install         # into ~/.local/lib/poc
 make uninstall       # remove them from ~/.local/lib/poc
 ```
 
-`make` builds three poc libraries, each in four variants (`O2`, `O2-g`,
+`make` builds four poc libraries, each in four variants (`O2`, `O2-g`,
 `OC`, `OC-g`) under `build/lib`:
 
 | Library | Modules | Links with |
@@ -43,6 +48,7 @@ make uninstall       # remove them from ~/.local/lib/poc
 | `db` | `Db`, `DbCStrings` | nothing |
 | `db-sqlite` | `DbSqlite` | `-lsqlite3` |
 | `db-postgres` | `DbPostgres` | `-lpq` |
+| `db-embersql` | `DbEmbersql` | `-lembersql` |
 
 The build asks `pkg-config` for libpq 17 or later. If it is not there,
 `make` builds only `db` and `db-sqlite`, says so, and `make install`
@@ -51,12 +57,24 @@ installs only those. `make check` then builds its test programs without
 `make POSTGRES=no` leaves `db-postgres` out even when libpq is there, and
 `make POSTGRES=yes` builds it without asking `pkg-config`.
 
+EmberSQL is treated the same way, with `EMBERSQL=no` and `EMBERSQL=yes`. It
+installs itself in `~/.local` by default, where `pkg-config` does not look
+unless it is told to:
+
+```
+export PKG_CONFIG_PATH=~/.local/lib64/pkgconfig
+```
+
+`db-embersql` records the directory EmberSQL was in when it was built, so a
+program that uses it needs no `LD_LIBRARY_PATH`. If you move EmberSQL,
+build poDB again.
+
 The header and library directories of SQLite and libpq come from
 `pkg-config` too (on the BSDs they are under `/usr/local` or `/usr/pkg`);
 without `sqlite3.pc` the build links with plain `-lsqlite3`. On NetBSD
 each library directory is also made a run path (`-Wl,-R`), since its
-run-time linker does not search `/usr/pkg/lib`. `SQLITE_FLAGS` and
-`PQ_FLAGS`, given as poc arguments, override what `pkg-config` says:
+run-time linker does not search `/usr/pkg/lib`. `SQLITE_FLAGS`, `PQ_FLAGS`
+and `EMBERSQL_FLAGS`, given as poc arguments, override what `pkg-config` says:
 
 ```
 make PQ_FLAGS='-c-flag -I/opt/pg/include -link -L/opt/pg/lib -link -lpq'
@@ -134,7 +152,7 @@ IMPORT Db, Out, DbPostgres;
   IF ~Db.Open("postgres://user@host/dbname", conn) THEN
 ```
 
-A program that imports both drivers chooses one at run time from the URL's
+A program that imports several drivers chooses one at run time from the URL's
 scheme. `DbDemo` does this: `DbDemo sqlite::memory:` and `DbDemo
 postgres:///dbname` run the same code on each database.
 
@@ -278,6 +296,75 @@ with `conn.err` set to `errRange`.
 - Operators containing `?` (some of JSONB's, such as `?|`) confuse the
   placeholder translation. Avoid them in SQL given to `Db`, or use the
   equivalent functions (`jsonb_exists_any`).
+
+## The EmberSQL driver
+
+EmberSQL is a database in a file, as SQLite is, but with Firebird's strict
+types and Firebird's SQL. It does not connect to a Firebird server.
+
+**URLs.** `embersql:demo.fdb` is a file relative to the current directory,
+and `embersql:///abs/file.fdb` is `/abs/file.fdb`. The file is created if it
+does not exist. There are no in-memory databases, and a path cannot contain
+a colon.
+
+**SQL.** Moving a program here from SQLite takes more changes to its SQL than
+moving it to PostgreSQL does. `DbDemo`, for one, does not run on EmberSQL,
+because of its `CREATE TABLE IF NOT EXISTS` and `TEXT`. EmberSQL's
+`docs/sql.md` has the whole list; these come up first:
+
+| Instead of | Write |
+|---|---|
+| `TEXT` | `VARCHAR(n)`, or `BLOB SUB_TYPE TEXT` for long text |
+| `BYTEA` | `BLOB` |
+| `SELECT 1` | `SELECT 1 FROM rdb$database` |
+| `VALUES (1), (2)` | an `INSERT` for each |
+| `LIMIT 10` | `FETCH FIRST 10 ROWS ONLY` (PostgreSQL takes this too) |
+| `CREATE TABLE IF NOT EXISTS` | look the table up in `rdb$relations` first |
+
+**Column names.** A name without double quotes is in upper case: `SELECT id`
+gives a column called `ID`. Reading by name ignores case, so
+`ColumnIntByName("id")` finds it. For a program that prints the names,
+`SELECT id AS "id"` gives `id`, on every database. Quoting the name in
+`CREATE TABLE` keeps its case too, but then every statement must quote it.
+
+**Types.**
+
+| EmberSQL type | `ColumnType` |
+|---|---|
+| `SMALLINT`, `INTEGER`, `BIGINT`, `INT128` | `typeInt` |
+| `BOOLEAN` | `typeInt`, reading as 1 or 0 |
+| `FLOAT`, `DOUBLE PRECISION`, `NUMERIC`, `DECIMAL`, `DECFLOAT` | `typeReal` |
+| `BLOB`, `BINARY`, `VARBINARY` | `typeBlob` |
+| NULL, any type | `typeNull` |
+| anything else | `typeText` |
+
+A bound value is never rounded or cut short. If the parameter's type cannot
+hold it exactly, the bind fails with `errRange`: 40000 for a `SMALLINT`,
+12.125 for a `NUMERIC(9,2)`, 11 characters for a `VARCHAR(10)`. A value of
+the wrong type, such as `'x'` for an `INTEGER`, fails with `errSql`, when it
+is bound rather than in `Step`. Either way `Step` reports it too.
+
+**Limits.**
+
+- **Time stamps hold multiples of 100 microseconds.** Binding a `DateTime`
+  with any other `microsecond` fails with `errRange`.
+- `ColumnDateTime` gives a `TIMESTAMP WITH TIME ZONE` in UTC, and a bound time
+  stamp without a zone is taken as UTC. `ColumnText` gives it as stored, with
+  its zone: `2026-10-28 14:30:05.0000 Europe/Paris`.
+- **Statements outside a transaction are slow**, `SELECT` included, because
+  each has a transaction of its own: about 30 ms each on the machine it was
+  tested on, against about 3 ms inside one. Put `Begin` and `Commit` around
+  a group of them.
+- A table or column made in a transaction can be used only after `Commit`.
+- `Commit` fails with `errSql` while a statement still has rows to give.
+  `Reset` or `Finalize` it first.
+- A table cannot be dropped while any statement that uses it is prepared.
+- `:a` and `:A` are the same parameter, under the name written first.
+- `ColumnText` of a `BLOB` gives hexadecimal. Use `ColumnBlob`.
+- `Close` finalizes the statements that are still open, so they cannot be
+  used after it.
+- EmberSQL's own limits apply: one user at a time per file, no use after
+  `fork`, and not in a program that also loads Firebird's client library.
 
 ## License
 

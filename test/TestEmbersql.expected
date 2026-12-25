@@ -1,0 +1,132 @@
+
+== URLs
+embersql:: DbEmbersql: the URL names no database file
+embersql://host/file.fdb: DbEmbersql: an embersql: URL takes no host; use embersql:///path for an absolute path
+embersql://: DbEmbersql: an embersql: URL takes no host; use embersql:///path for an absolute path
+no in-memory database: ok
+no such directory: ok
+
+== Statements and names
+nothing: err=2 DbEmbersql: no SQL statement
+two statements: err=2 DbEmbersql: more than one SQL statement
+a second that is wrong: err=2 DbEmbersql: more than one SQL statement
+? and :name: err=2 DbEmbersql: placeholders mix ? and :name
+a name of 32 characters: err=2 DbEmbersql: a parameter name is over 31 characters
+65 parameters: err=2 DbEmbersql: more than 64 parameters
+blanks, semicolons and a comment after it: ok
+columns: ID MIXED_CASE id Mixed
+found in either case: ok
+parameters: ok
+a body with semicolons and :n: ok
+
+== Integers bound
+  small := 32767: type=1 [32767]
+  small := 32768: err=3
+  huge := 9223372036854775807: type=1 [9223372036854775807]
+  num := 12: type=2 [12.00]
+  flt := 12: type=2 [12]
+  dbl := 12: type=2 [12]
+  dbl := 9007199254740992: type=2 [9007199254740992]
+  dbl := 9007199254740993: err=3
+  dbl := 9223372036854775807: err=3
+  dbl := -9223372036854775808: type=2 [-9223372036854775808]
+  bool := 1: type=1 [1]
+  bool := 0: type=1 [0]
+  bool := 2: err=3
+  txt := -12: type=3 [-12]
+  clob := 12: type=3 [12]
+  bin := 12: err=2
+  d := 12: err=2
+
+== Real numbers bound
+  dbl := 0.1: type=2 [0.1]
+  num := 12.1: type=2 [12.10]
+  num := 12.125: err=3
+  flt := 1e300: type=2 [1E+300]
+  small := 3.0: type=1 [3]
+  small := 2.5: err=3
+  bool := 1.0: err=2
+  txt := 0.1: type=3 [0.1]
+  bin := 1.0: err=2
+
+== Text bound
+  small := '12': type=1 [12]
+  small := 'x': err=2
+  num := '12.50': type=2 [12.50]
+  dbl := '1.5e3': type=2 [1500]
+  bool := 'TRUE': type=1 [1]
+  bool := '0': type=1 [0]
+  bool := 'yes': err=2
+  txt := '1234567890': type=3 [1234567890]
+  txt := '12345678901': err=3
+  clob := 'long text': type=3 [long text]
+  bin := '616263': type=4 [363136323633]
+  d := '2026-10-28': type=3 [2026-10-28]
+  d := '2026-10-28 00:00:00': type=3 [2026-10-28]
+  d := '2026-10-28 14:30:05': err=2
+  ts := '2026-10-28': type=3 [2026-10-28 00:00:00.0000]
+  ts := '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05.0000]
+  ts := '2026-10-28 14:30:05.000100': type=3 [2026-10-28 14:30:05.0001]
+  ts := '2026-10-28 14:30:05.000150': err=3
+  ts := 'today': err=2
+  tz := '2026-10-28': type=3 [2026-10-28 00:00:00.0000 UTC]
+  tz := '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05.0000 UTC]
+  tz := '2026-10-28 14:30:05.5': type=3 [2026-10-28 14:30:05.5000 UTC]
+  tz := '2026-10-28 14:30:05 Europe/Paris': type=3 [2026-10-28 14:30:05.0000 Europe/Paris]
+  tz := '2026-10-28 14:30:05.5 -05:00': type=3 [2026-10-28 14:30:05.5000 -05:00]
+  tm := '17:30': type=3 [17:30:00.0000]
+
+== Values read
+  a NUMERIC beyond 2^53 as an integer: 9007199254740993 err=0
+  -0.99: 0 err=0
+  2^63 in an INT128: 0 err=3
+  2.5e0: 2 err=0
+  TRUE: 1 err=0
+  '12': 12 err=0
+  'abc': 0 err=3
+  a BLOB: 0 err=3
+  a DATE: 0 err=3
+  NULL: 0 err=0
+2^63 as a real: ok
+a BLOB is not a number: ok
+TRUE as a BLOB is '1': ok
+
+== Time stamps with a time zone, read in UTC
+  2026-12-24 10:00:00.1234 Europe/Paris: 2026/12/24 9:0:0.123400 err=0
+  2026-07-24 10:00:00 Europe/Paris: 2026/7/24 8:0:0.0 err=0
+  2026-01-01 00:30:00 +05:30, the year before: 2025/12/31 19:0:0.0 err=0
+  2024-02-28 23:30:00 -01:00, a leap day: 2024/2/29 0:30:0.0 err=0
+  2100-03-01 00:30:00 +01:00, no leap day: 2100/2/28 23:30:0.0 err=0
+  2026-12-31 23:30:00 -01:00, the year after: 2027/1/1 0:30:0.0 err=0
+  9999-12-31 23:30:00 -01:00, out of range:  err=2
+BindDateTime: ok
+the same comes back: ok
+in UTC: ok
+NULL: ok
+reads as 0: ok
+no such column: ok
+a finalized statement: ok
+
+== Running
+a parameter never bound is NULL: ok
+bound and stepped again without Reset: ok
+both are NULL: ok
+RETURNING, on its row: ok
+Finalize commits it: ok
+begin: ok
+a new table cannot be used yet: ok
+commit with rows pending is refused: ok
+and the statement goes on: ok
+commit after Reset: ok
+now it can be used: ok
+begin: ok
+rollback with rows pending: ok
+ends the statement with an error: ok
+then it runs again: ok
+
+== Close
+the open transaction was rolled back: ok
+Step afterwards: ok
+Finalize afterwards: ok
+Prepare afterwards: ok
+nothing still holds the table: ok

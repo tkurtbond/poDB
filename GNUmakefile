@@ -7,7 +7,7 @@
 #   make check           the tests that need no server, under each size model
 #   make check-postgres  the tests that need the PostgreSQL test cluster
 #   make check-all       check and check-postgres
-#   make check-valgrind  Conformance under valgrind, for leaks and memory errors
+#   make check-valgrind  each driver under valgrind, for leaks and memory errors
 #   make clean           remove build/
 #
 # DbPostgres needs libpq 17 or later (for PQclosePrepared), with its header
@@ -16,9 +16,12 @@
 # PostgreSQL checks are skipped.  POSTGRES=yes or POSTGRES=no overrides the
 # test.
 #
-# The include and library directories of libpq and SQLite come from
-# pkg-config (on the BSDs they are under /usr/local or /usr/pkg), and
-# SQLITE_FLAGS and PQ_FLAGS, as poc arguments, override them.
+# DbEmbersql needs EmberSQL, and is left out in the same way if pkg-config
+# does not find it.  EMBERSQL=yes or EMBERSQL=no overrides the test.
+#
+# The include and library directories of libpq, SQLite and EmberSQL come
+# from pkg-config (on the BSDs they are under /usr/local or /usr/pkg), and
+# SQLITE_FLAGS, PQ_FLAGS and EMBERSQL_FLAGS, as poc arguments, override them.
 #
 # Modules compiled under -O2 cannot be mixed with modules compiled under -OC,
 # so each size model builds separately: the libraries in
@@ -48,11 +51,17 @@ LIBDIR := $(BUILD)/lib
 DB_SOURCES := src/Db.Mod src/DbCStrings.Mod
 SQLITE_SOURCES := src/DbSqlite.Mod
 POSTGRES_SOURCES := src/DbPostgres.Mod src/DbPostgres.c
-ALL_LIBRARIES := db db-sqlite db-postgres
+EMBERSQL_SOURCES := src/DbEmbersql.Mod src/DbEmbersql.c
+ALL_LIBRARIES := db db-sqlite db-postgres db-embersql
 
 # POSTGRES is yes when pkg-config finds libpq 17 or later.
 ifndef POSTGRES
 POSTGRES := $(shell pkg-config --exists 'libpq >= 17' 2>/dev/null && echo yes || echo no)
+endif
+
+# EMBERSQL is yes when pkg-config finds EmberSQL.
+ifndef EMBERSQL
+EMBERSQL := $(shell pkg-config --exists embersql 2>/dev/null && echo yes || echo no)
 endif
 
 # $(call pkg-flags,<package>,<fallback libraries>) gives pkg-config's flags
@@ -73,16 +82,28 @@ run-path = $(if $(1),$(if $(filter -Wl$(comma)-R$(1),$(2)),,-link -Wl$(comma)-R$
 ifndef SQLITE_FLAGS
 SQLITE_FLAGS := $(strip $(call pkg-flags,sqlite3,-lsqlite3))
 endif
-ifeq ($(POSTGRES),yes)
 LIBRARIES := $(ALL_LIBRARIES)
+ifeq ($(POSTGRES),yes)
 ifndef PQ_FLAGS
 PQ_FLAGS := $(strip $(call pkg-flags,libpq,-lpq))
 endif
 else ifeq ($(POSTGRES),no)
-LIBRARIES := $(filter-out db-postgres,$(ALL_LIBRARIES))
+LIBRARIES := $(filter-out db-postgres,$(LIBRARIES))
 PQ_FLAGS :=
 else
 $(error POSTGRES must be yes or no, not "$(POSTGRES)")
+endif
+# EmberSQL installs itself in ~/.local by default, which no run-time linker
+# searches, so its library directory is always a run path too.
+ifeq ($(EMBERSQL),yes)
+ifndef EMBERSQL_FLAGS
+EMBERSQL_FLAGS := $(strip $(call pkg-flags,embersql,-lembersql) \
+  $(foreach d,$(shell pkg-config --libs-only-L embersql 2>/dev/null),-link -Wl$(comma)-rpath$(comma)$(abspath $(patsubst -L%,%,$(d)))))
+endif
+else ifeq ($(EMBERSQL),no)
+LIBRARIES := $(filter-out db-embersql,$(LIBRARIES))
+else
+$(error EMBERSQL must be yes or no, not "$(EMBERSQL)")
 endif
 VARIANTS := $(MODELS) $(addsuffix -g,$(MODELS))
 
@@ -96,6 +117,9 @@ variant-flags = -$(firstword $(subst -, ,$(1))) $(if $(filter %-g,$(1)),-g)
 all: $(foreach v,$(VARIANTS),$(foreach l,$(LIBRARIES),$(LIBDIR)/$(l)-$(v).stamp))
 ifneq ($(POSTGRES),yes)
 	@echo "poDB: libpq 17 or later was not found, so db-postgres was not built."
+endif
+ifneq ($(EMBERSQL),yes)
+	@echo "poDB: EmberSQL was not found, so db-embersql was not built."
 endif
 
 # install copies each library, in each variant, into $(POCLIBDIR).  A
@@ -116,7 +140,7 @@ install: all
 # module's .sym and .owner.  It leaves other libraries' files alone, and
 # removes a directory only when nothing is left in it.  The triple is poc's
 # target.
-MODULES := $(basename $(notdir $(filter %.Mod,$(DB_SOURCES) $(SQLITE_SOURCES) $(POSTGRES_SOURCES))))
+MODULES := $(basename $(notdir $(filter %.Mod,$(DB_SOURCES) $(SQLITE_SOURCES) $(POSTGRES_SOURCES) $(EMBERSQL_SOURCES))))
 INSTALLED_FILES := $(foreach l,$(ALL_LIBRARIES),$(l).library lib$(l).a lib$(l).so lib$(l).so.0.0) \
   $(foreach m,$(MODULES),$(m).sym $(m).owner)
 
@@ -160,7 +184,12 @@ endif
 # not the collector's own, so a statement or result the driver forgot to
 # free fails it.  test/valgrind.supp hides the reports that poc's
 # conservative collector causes.  It starts and stops the test cluster as
-# check-postgres does.
+# check-postgres does.  With EmberSQL it runs TestEmbersql, and
+# test/valgrind-embersql.sh picks out the reports that matter.
+#
+# Fedora sets DEBUGINFOD_URLS, and valgrind then downloads debug information
+# for every library, which can take many minutes, so it is emptied here.
+check-valgrind: export DEBUGINFOD_URLS :=
 VALGRIND := valgrind -q --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
   --error-exitcode=1 --suppressions=test/valgrind.supp
 
@@ -177,6 +206,15 @@ ifeq ($(POSTGRES),yes)
 	[ $$status -eq 0 ] && diff -u test/Conformance.expected $(BUILD)/O2/test/Conformance-valgrind.out
 else
 	@echo "== SKIPPED: conformance under valgrind, PostgreSQL, because db-postgres was not built"
+endif
+ifeq ($(EMBERSQL),yes)
+	@echo "== EmberSQL only, under valgrind (-O2)"
+	rm -f $(BUILD)/O2/test/valgrind.fdb
+	test/valgrind-embersql.sh $(BUILD)/O2/test/valgrind-embersql.log \
+	  $(BUILD)/O2/test/TestEmbersql embersql:$(BUILD)/O2/test/valgrind.fdb > $(BUILD)/O2/test/TestEmbersql-valgrind.out
+	diff -u test/TestEmbersql.expected $(BUILD)/O2/test/TestEmbersql-valgrind.out
+else
+	@echo "== SKIPPED: EmberSQL under valgrind, because db-embersql was not built"
 endif
 
 clean:
@@ -199,6 +237,9 @@ $(LIBDIR)/db-sqlite-%.stamp: $(SQLITE_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
 $(LIBDIR)/db-postgres-%.stamp: $(POSTGRES_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
 	$(call build-library,$*,db-postgres,src/DbPostgres.Mod,$(PQ_FLAGS))
 
+$(LIBDIR)/db-embersql-%.stamp: $(EMBERSQL_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
+	$(call build-library,$*,db-embersql,src/DbEmbersql.Mod,$(EMBERSQL_FLAGS))
+
 $(LIBDIR)/db-%.stamp: $(DB_SOURCES) $(POCBIN)
 	$(call build-library,$*,db,$(DB_SOURCES))
 
@@ -212,24 +253,30 @@ cd $(dir $(2)) && $(POC) -$(1) $(POCFLAGS) -library-path $(TOP)/$(LIBDIR) \
   $(3) $(notdir $(2))
 endef
 
-# DbDemo and Conformance import DbPostgres so that its driver registers
-# itself.  Without db-postgres the checks build them from a copy, in
-# build/<model>/nopg/, with DbPostgres taken out of the import list.
+# DbDemo and Conformance import every driver they can use, so that each
+# registers itself.  Without db-postgres or db-embersql the checks build them
+# from a copy with the missing drivers taken out of the import list.  The
+# copy's directory is named for what is missing, so that building with other
+# drivers does not find an old copy.
 # $(call any-driver-source,<model>,<source>) gives the source to build.
-ifeq ($(POSTGRES),yes)
+MISSING := $(if $(filter no,$(POSTGRES)),DbPostgres) $(if $(filter no,$(EMBERSQL)),DbEmbersql)
+ifeq ($(strip $(MISSING)),)
 any-driver-source = $(2)
 else
-any-driver-source = $(BUILD)/$(1)/nopg/$(notdir $(2))
+SOME_DRIVERS := without$(subst $() ,,$(foreach d,$(MISSING),-$(d)))
+any-driver-source = $(BUILD)/$(1)/$(SOME_DRIVERS)/$(notdir $(2))
 
-$(BUILD)/%/nopg/DbDemo.Mod: examples/DbDemo.Mod
-	@mkdir -p $(dir $@)
-	sed 's/, DbPostgres;/;/' $< > $@
-	! grep -q DbPostgres $@
+define remove-drivers
+@mkdir -p $(dir $@)
+sed $(foreach d,$(MISSING),-e '/^IMPORT /s/, $(d)\([,;]\)/\1/') $< > $@
+! grep '^IMPORT ' $@ | grep $(foreach d,$(MISSING),-e $(d))
+endef
 
-$(BUILD)/%/nopg/Conformance.Mod: test/Conformance.Mod
-	@mkdir -p $(dir $@)
-	sed 's/, DbPostgres;/;/' $< > $@
-	! grep -q DbPostgres $@
+$(BUILD)/%/$(SOME_DRIVERS)/DbDemo.Mod: examples/DbDemo.Mod
+	$(remove-drivers)
+
+$(BUILD)/%/$(SOME_DRIVERS)/Conformance.Mod: test/Conformance.Mod
+	$(remove-drivers)
 endif
 
 # check-<model> runs every test that needs no server under <model>.
@@ -260,17 +307,31 @@ $(addprefix check-,$(MODELS)): check-%: $(addprefix $(LIBDIR)/,$(addsuffix -%.st
 	$(call build-program,$*,$(call any-driver-source,$*,test/Conformance.Mod))
 	$(BUILD)/$*/test/Conformance sqlite::memory: > $(BUILD)/$*/test/Conformance-sqlite.out
 	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-sqlite.out
+ifeq ($(EMBERSQL),yes)
+	@echo "== conformance, EmberSQL (-$*)"
+	rm -f $(BUILD)/$*/test/Conformance.fdb
+	$(BUILD)/$*/test/Conformance embersql:$(BUILD)/$*/test/Conformance.fdb > $(BUILD)/$*/test/Conformance-embersql.out
+	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-embersql.out
+	@echo "== EmberSQL only (-$*)"
+	$(call build-program,$*,test/TestEmbersql.Mod)
+	rm -f $(BUILD)/$*/test/TestEmbersql.fdb
+	$(BUILD)/$*/test/TestEmbersql embersql:$(BUILD)/$*/test/TestEmbersql.fdb > $(BUILD)/$*/test/TestEmbersql.out
+	diff -u test/TestEmbersql.expected $(BUILD)/$*/test/TestEmbersql.out
+else
+	@echo "== SKIPPED: the EmberSQL checks (-$*), because db-embersql was not built"
+endif
 
 # check-postgres-<model> runs the PostgreSQL tests under <model>, against
 # the URL that test/pg-url.sh prints.
-$(addprefix check-postgres-,$(MODELS)): check-postgres-%: $(addprefix $(LIBDIR)/,$(addsuffix -%.stamp,$(LIBRARIES)))
+$(addprefix check-postgres-,$(MODELS)): check-postgres-%: $(addprefix $(LIBDIR)/,$(addsuffix -%.stamp,$(LIBRARIES))) \
+  $(call any-driver-source,%,examples/DbDemo.Mod) $(call any-driver-source,%,test/Conformance.Mod)
 	@echo "== DbDemo, PostgreSQL (-$*)"
-	$(call build-program,$*,examples/DbDemo.Mod)
+	$(call build-program,$*,$(call any-driver-source,$*,examples/DbDemo.Mod))
 	$(BUILD)/$*/test/DbDemo "$$(test/pg-url.sh)" > $(BUILD)/$*/test/DbDemo-postgres.out
 	$(BUILD)/$*/test/DbDemo "$$(test/pg-url.sh)" >> $(BUILD)/$*/test/DbDemo-postgres.out
 	cat test/DbDemo.expected test/DbDemo.expected | diff -u - $(BUILD)/$*/test/DbDemo-postgres.out
 	@echo "== conformance, PostgreSQL (-$*)"
-	$(call build-program,$*,test/Conformance.Mod)
+	$(call build-program,$*,$(call any-driver-source,$*,test/Conformance.Mod))
 	$(BUILD)/$*/test/Conformance "$$(test/pg-url.sh)" > $(BUILD)/$*/test/Conformance-postgres.out
 	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-postgres.out
 	@echo "== PostgreSQL only (-$*)"

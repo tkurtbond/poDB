@@ -139,10 +139,10 @@ an integer as a BLOB: length=2 bytes=51,55
 inserted: ok
 id=1 b: type=1 int=1 text=[1] bool=TRUE
   d: type=3 text=[2026-10-28] 2026/10/28 0:0:0.0
-  t: 2026/10/28 14:30:5.250
+  t: 2026/10/28 14:30:5.300
 id=2 b: type=1 int=0 text=[0] bool=FALSE
   d: type=3 text=[0001-01-01] 1/1/1 0:0:0.0
-  t: 9999/12/31 23:59:59.999999
+  t: 9999/12/31 23:59:59.999900
 id=3 b: type=1 int=1 text=[1] bool=TRUE
   d: type=3 text=[2024-02-29] 2024/2/29 0:0:0.0
   t: 2000/1/2 3:4:5.0
@@ -152,6 +152,7 @@ id=4 b: type=0 int=0 text=[] bool=FALSE
 selected: ok
 compared with a bound boolean and date: ok
 compared with a bound time stamp: ok
+single microseconds are kept or refused, not lost: ok
 a comparison reads as 1 or 0: ok
 BindDate of February 30: FALSE err=3
 ColumnDateTime of 'abc': FALSE err=3
