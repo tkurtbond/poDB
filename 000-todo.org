@@ -1,3 +1,4 @@
-* TODO Look into binding [[https://duckdb.org/docs/2.0/clients/c/overview][DuckDB]] using the C API 2.0.0.
+* DONE Look into binding [[https://duckdb.org/docs/2.0/clients/c/overview][DuckDB]] using the C API 2.0.0.
+  Done with DuckDB 2.0.1: =src/DbDuckdb.Mod=.
 * DONE Look into binding Firebird embedded using the C (not C++) API.
   Done through EmberSQL's C API instead of Firebird's own: =src/DbEmbersql.Mod=.
