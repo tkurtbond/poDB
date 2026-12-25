@@ -117,6 +117,8 @@ PROCEDURE ["C", "ember_column_name"] ColumnNameOf (stmt: SYSTEM.ADDRESS;
     i: SYSTEM.INT32): SYSTEM.ADDRESS;
 PROCEDURE ["C", "ember_column_type"] ColumnTypeOf (stmt: SYSTEM.ADDRESS;
     i: SYSTEM.INT32): SYSTEM.INT32;
+PROCEDURE ["C", "ember_column_null"] ColumnNullOf (stmt: SYSTEM.ADDRESS;
+    i: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "ember_column_blob"] ColumnBlobOf (stmt: SYSTEM.ADDRESS;
     i: SYSTEM.INT32; v, n: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "ember_column_text"] ColumnTextOf (stmt: SYSTEM.ADDRESS;
@@ -600,10 +602,10 @@ END ColumnName;
 
 PROCEDURE (s: Statement) ColumnType* (i: INTEGER): INTEGER;
 (* The type of column i, or Db.typeNull if its value in the current row is
-   NULL. *)
-  VAR type: SYSTEM.INT32; p, n: SYSTEM.ADDRESS;
+   NULL.  It does not read the value, which may be a large BLOB. *)
+  VAR type: SYSTEM.INT32;
 BEGIN
-  IF ~ValueOf(s, i, TRUE, p, n) THEN RETURN Db.typeNull END;
+  IF ~OnColumn(s, i) OR (ColumnNullOf(s.stmt, i) = emberNull) THEN RETURN Db.typeNull END;
   type := ColumnTypeOf(s.stmt, i);
   IF (type = integerType) OR (type = booleanType) THEN RETURN Db.typeInt
   ELSIF (type = doubleType) OR (type = decimalType) OR (type = decfloatType) THEN RETURN Db.typeReal

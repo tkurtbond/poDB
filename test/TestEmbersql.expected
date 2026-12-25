@@ -123,6 +123,10 @@ begin: ok
 rollback with rows pending: ok
 ends the statement with an error: ok
 then it runs again: ok
+begin read only read committed: ok
+sees what another connection commits: ok
+but cannot write: ok
+commit: ok
 
 == Close
 the open transaction was rolled back: ok

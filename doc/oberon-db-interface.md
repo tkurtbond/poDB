@@ -237,7 +237,7 @@ A `PrepareQuery` statement avoids that. Each `FETCH` finishes before `Step` retu
 | `Step` | `ember_step`, after an `ember_reset` if the last run is over |
 | `Changes` | `ember_changes`, once `ember_step` has given `EMBER_DONE` |
 | `ColumnCount` / `ColumnName` | `ember_column_count` / `ember_column_name` |
-| `Column*` | `ember_column_type`, and `ember_column_text` or `ember_column_blob`; numbers are parsed from text, and a `BOOLEAN` reads as `1` or `0` |
+| `Column*` | `ember_column_type` and `ember_column_null`, and `ember_column_text` or `ember_column_blob`; numbers are parsed from text, and a `BOOLEAN` reads as `1` or `0` |
 | `ColumnDateTime` | As `Db` does it, except that a `TIMESTAMP WITH TIME ZONE` is read with `ember_column_datetime` and converted to UTC |
 | `Reset` / `Finalize` | `ember_reset` / `ember_finalize`. Outside a transaction this commits a statement that changed something and is still on a row, so it can fail |
 | `Close` | `ember_finalize` for each statement still open, then `ember_close` |

@@ -339,7 +339,14 @@ BEGIN
   Check("rollback with rows pending", ok & conn.Rollback());
   Check("ends the statement with an error", ~q.Step() & (conn.err = Db.errSql));
   Check("then it runs again", q.Step() & (q.ColumnInt(0) = 1));
-  q.Finalize
+  q.Finalize;
+
+  Check("begin read only read committed", conn.Exec("BEGIN READ ONLY READ COMMITTED"));
+  ok := (Rows(conn) = 3) & other.Exec("INSERT INTO runs (id) VALUES (4)") & (Rows(conn) = 4);
+  Check("sees what another connection commits", ok);
+  Check("but cannot write", ~conn.Exec("DELETE FROM runs") & (conn.err = Db.errSql));
+  Check("commit", conn.Commit());
+  Setup("DELETE FROM runs WHERE id = 4")
 END TestRunning;
 
 PROCEDURE TestClose;

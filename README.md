@@ -23,8 +23,10 @@ The design, and the reasons for it, are in
 - For `DbPostgres`: libpq 17 or later and its development files
   (`libpq-devel`). The driver uses `PQclosePrepared`, which libpq 17 added.
   Without them the build leaves `DbPostgres` out (see below).
-- For `DbEmbersql`: EmberSQL 0.1.0, installed with its `make install`, and
-  Firebird 5, which EmberSQL loads. Without EmberSQL the build leaves
+- For `DbEmbersql`: EmberSQL 0.1.0 with `ember_column_null`, added on
+  2026-12-25, installed with its `make install`, and Firebird 5, which
+  EmberSQL loads. `pkg-config` cannot tell an older 0.1.0 apart: programs
+  then fail to link or to start, with that name undefined. Without EmberSQL the build leaves
   `DbEmbersql` out.
 - For `make check-postgres`: `postgresql-server`, for `initdb` and `pg_ctl`.
   The tests make and run a private cluster of their own, under `build/`.
@@ -352,9 +354,14 @@ is bound rather than in `Step`. Either way `Step` reports it too.
   stamp without a zone is taken as UTC. `ColumnText` gives it as stored, with
   its zone: `2026-10-28 14:30:05.0000 Europe/Paris`.
 - **Statements outside a transaction are slow**, `SELECT` included, because
-  each has a transaction of its own: about 30 ms each on the machine it was
-  tested on, against about 3 ms inside one. Put `Begin` and `Commit` around
-  a group of them.
+  each has a transaction of its own, which Firebird writes to the disk. On
+  the machine it was tested on, 300 runs of a prepared `SELECT` took 12
+  seconds, and 0.1 seconds inside one transaction. Put `Begin` and `Commit` around
+  a group of them. For many separate `SELECT`s, start the transaction with
+  `conn.Exec("BEGIN READ ONLY READ COMMITTED")`: each still sees what other
+  connections have committed. `Commit` when there is a pause, since until
+  then no other connection can drop a table it has read, and old versions of
+  rows are kept.
 - A table or column made in a transaction can be used only after `Commit`.
 - `Commit` fails with `errSql` while a statement still has rows to give.
   `Reset` or `Finalize` it first.
