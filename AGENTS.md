@@ -19,10 +19,12 @@ layers:
    type-bound procedures), a driver registry keyed by URL scheme, placeholder
    translation (`Db.Translate`), and binding and column reading by name,
    written once on top of each driver's numbered procedures.
-2. Drivers: `DbSqlite`, `DbPostgres` and `DbEmbersql`. Each extends the three types and
+2. Drivers: `DbSqlite`, `DbPostgres`, `DbEmbersql` and `DbDuckdb`. Each
+   extends the three types and
    registers itself from its module body, so importing a driver is what makes
    it available.
-3. The native client libraries, `libsqlite3`, `libpq` and `libembersql`, called through
+3. The native client libraries, `libsqlite3`, `libpq`, `libembersql` and
+   `libduckdb`, called through
    poc's `["C"]` external procedures.
 
 The conventions in the design's section 2.4 bind every driver: parameters
@@ -42,7 +44,8 @@ reasons.
   `sqlite:///:memory:` is an in-memory database.
 - **D3:** there is one poc library for `Db` and one for each driver: `db`
   (`Db`, `DbCStrings`), `db-sqlite` (`-link -lsqlite3`), `db-postgres`
-  (`-link -lpq`) and `db-embersql` (`-link -lembersql`).
+  (`-link -lpq`), `db-embersql` (`-link -lembersql`) and `db-duckdb`
+  (`-link -lduckdb`).
 - **D4:** parameters are numbered from 1 and columns from 0, as in the
   design.
 - **D5:** each PostgreSQL prepared statement gets a unique name per
@@ -65,6 +68,16 @@ reasons.
   - `Conformance` stays one program for every driver. The few statements that
     EmberSQL needs in another form are chosen by the URL's scheme.
   - Without EmberSQL's `.pc` file the build leaves the driver out.
+- **D9** (2026-12-25): the DuckDB driver, `DbDuckdb`, on the stable C API
+  (`duckdb.h`, not `duckdb_v2.h`).
+  - Its scheme is `duckdb:`, with the forms that `sqlite:` has.
+  - It holds each result whole and never streams.
+  - `Commit` returns TRUE only if the changes are saved, in every driver.
+    `DbDuckdb` and `DbPostgres` override it, because their databases answer
+    `COMMIT` with success after a statement has failed.
+  - A nested value (list, struct) gives `errSql` when it is read.
+  - The build takes DuckDB from `DUCKDB_DIR`, or `pkg-config`, and leaves the
+    driver out without either.
 
 ## The compiler: the installed poc, not a source build
 
@@ -144,7 +157,7 @@ reasons.
 | Path | What it holds |
 |---|---|
 | `doc/` | The design: `oberon-db-interface.md`, with the original `Db.Mod` and `DbDemo.Mod` as part of it. **Never edit or build those two files** (apart from the note at the top of each, D7). |
-| `src/` | The library modules that are built and tested: `Db.Mod` (started as a copy of `doc/Db.Mod`), `DbCStrings.Mod`, `DbSqlite.Mod`, `DbPostgres.Mod` (+ `DbPostgres.c`), `DbEmbersql.Mod` (+ `DbEmbersql.c`) |
+| `src/` | The library modules that are built and tested: `Db.Mod` (started as a copy of `doc/Db.Mod`), `DbCStrings.Mod`, `DbSqlite.Mod`, `DbPostgres.Mod` (+ `DbPostgres.c`), `DbEmbersql.Mod` (+ `DbEmbersql.c`), `DbDuckdb.Mod` (+ `DbDuckdb.c`) |
 | `examples/` | `DbDemo.Mod` (started as a copy of `doc/DbDemo.Mod`) and other example programs |
 | `test/` | Test programs, the outputs they are expected to print, and the PostgreSQL test cluster scripts |
 | `build/` | Everything the build writes (ignored by git) |
@@ -165,6 +178,8 @@ reasons.
   `PKG_CONFIG_PATH=~/.local/lib64/pkgconfig`, or the build does not find it.
   Do not change EmberSQL's own repository from here: report problems to the
   user.
+- And for `db-duckdb` without DuckDB (`DUCKDB=yes` or `no`). Set
+  `DUCKDB_DIR` to the directory that holds `duckdb.h` and `libduckdb.so`.
 - `make install`: install them in `$(POCLIBDIR)`, `~/.local/lib/poc` by
   default.
 - `make uninstall`: remove from `$(POCLIBDIR)` the files `make install` put
@@ -175,12 +190,12 @@ reasons.
   does not run the tests. The libraries depend on poc itself, so an upgrade
   of poc rebuilds them.
 - `make check`: run every test that needs no server (the `Db` unit tests, the
-  SQLite driver and the EmberSQL driver) under `-O2` and `-OC`.
+  SQLite driver, the EmberSQL driver and the DuckDB driver) under `-O2` and `-OC`.
 - `make check-postgres`: start the test cluster (if it is not running), run
   the PostgreSQL and cross-driver tests, then stop it.
 - `make check-all`: `check` plus `check-postgres`.
 - `make check-valgrind`: `Conformance` under valgrind with SQLite and
-  PostgreSQL, and `TestEmbersql` with EmberSQL. It fails on a memory error
+  PostgreSQL, `TestEmbersql` with EmberSQL and `TestDuckdb` with DuckDB. It fails on a memory error
   or on any block left allocated at exit that is not the collector's. `test/valgrind.supp` hides what poc's conservative
   collector causes, and `test/valgrind-embersql.sh` picks out the driver's own
   reports from Firebird's. Run it after changing a driver.

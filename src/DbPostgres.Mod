@@ -45,6 +45,7 @@ CONST
   tuplesChunk = 12;
   textFormat = 0;
   binaryFormat = 1;
+  transactionFailed = 3;   (* PQTRANS_INERROR *)
   (* pg_type.h *)
   boolOid = 16;
   byteaOid = 17;
@@ -115,6 +116,7 @@ VAR
 
 PROCEDURE ["C", "PQconnectdb"] ConnectDatabase (conninfo: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 PROCEDURE ["C", "PQstatus"] ConnectionStatus (conn: SYSTEM.ADDRESS): SYSTEM.INT32;
+PROCEDURE ["C", "PQtransactionStatus"] TransactionStatus (conn: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "PQerrorMessage"] ConnectionError (conn: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 PROCEDURE ["C", "PQfinish"] Finish (conn: SYSTEM.ADDRESS);
 PROCEDURE ["C", "PQprepare"] PrepareStatement (conn, name, query: SYSTEM.ADDRESS;
@@ -426,6 +428,22 @@ BEGIN
   END;
   RETURN PrepareOn(c, sql, rows, s)
 END PrepareQuery;
+
+PROCEDURE (c: Connection) Commit* (): BOOLEAN;
+(* Commit the transaction.  After a statement in it has failed, PostgreSQL
+   answers COMMIT with success but rolls everything back, so then this rolls
+   it back and reports errSql. *)
+BEGIN
+  IF c.pg # 0 THEN
+    Drain(c);   (* which may be what fails *)
+    IF TransactionStatus(c.pg) = transactionFailed THEN
+      IF c.Exec("ROLLBACK") THEN END;
+      Db.SetError(c, Db.errSql, "DbPostgres: rolled back, not committed, because a statement in the transaction failed");
+      RETURN FALSE
+    END
+  END;
+  RETURN c.Exec("COMMIT")
+END Commit;
 
 PROCEDURE (c: Connection) Changes* (): HUGEINT;
 (* The rows changed by the last statement whose Step returned FALSE at the

@@ -58,6 +58,10 @@ no row after rollback: ok
 begin: ok
 commit: ok
 one row after commit: ok
+begin: ok
+a duplicate key: FALSE err=2
+Commit tells whether the rows were saved: ok
+and ends the transaction: ok
 
 == Errors
 syntax error: FALSE err=2

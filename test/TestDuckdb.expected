@@ -1,0 +1,92 @@
+
+== Opening
+duckdb:: DbDuckdb: the URL names no database file
+duckdb://host/file.duckdb: DbDuckdb: a duckdb: URL takes no host; use duckdb:///path for an absolute path
+duckdb://: DbDuckdb: a duckdb: URL takes no host; use duckdb:///path for an absolute path
+no such directory: ok
+two in-memory databases: ok
+are separate: ok
+a second connection to the file shares it: ok
+both write: ok
+
+== Statements
+nothing: err=2 DbDuckdb: no SQL statement
+two statements: err=2 DbDuckdb: more than one SQL statement
+? and :name: err=2 DbDuckdb: placeholders mix ? and :name, number over 64, or have a name over 31 characters
+an untranslated placeholder: err=2 DbDuckdb: the statement has placeholders that Db does not translate
+semicolons and a comment after it: ok
+  INSERT INTO t VALUES (4):
+  INSERT INTO t VALUES (4) RETURNING i: i
+  BEGIN:
+  SELECT COUNT(*) AS "Count" FROM t: Count
+  INSERT INTO t VALUES (4), (5): rows=0 Changes=2 err=0
+  INSERT INTO t VALUES (6), (7) RETURNING i: rows=2 Changes=2 err=0
+  DELETE FROM t WHERE i > 3 RETURNING i: rows=4 Changes=4 err=0
+  CREATE TABLE u AS SELECT i FROM t: rows=0 Changes=0 err=0
+  SELECT i FROM u: rows=3 Changes=0 err=0
+a parameter never bound is NULL: ok
+text for an integer fails in Step: ok
+unless it is a number: ok
+
+== Transactions
+a statement that cannot be prepared: ok
+fails the transaction: ok
+commit: FALSE err=2 DbDuckdb: rolled back, not committed, because a statement in the transaction failed
+nothing was saved: ok
+the connection works: ok
+and saves: ok
+commit without a transaction fails: ok
+
+== Types
+  TRUE: type=1 [1] int=1
+  (-128)::TINYINT: type=1 [-128] int=-128
+  (-32768)::SMALLINT: type=1 [-32768] int=-32768
+  (-2147483648)::INTEGER: type=1 [-2147483648] int=-2147483648
+  255::UTINYINT: type=1 [255] int=255
+  65535::USMALLINT: type=1 [65535] int=65535
+  4294967295::UINTEGER: type=1 [4294967295] int=4294967295
+  18446744073709551615::UBIGINT: type=1 [18446744073709551615] int=0 err=3
+  170141183460469231731687303715884105727::HUGEINT: type=1 [170141183460469231731687303715884105727] int=0 err=3
+  340282366920938463463374607431768211455::UHUGEINT: type=1 [340282366920938463463374607431768211455] int=0 err=3
+  1.5::FLOAT: type=2 [1.5] int=1
+  2.7e0: type=2 [2.7] int=2
+  -2.7e0: type=2 [-2.7] int=-2
+  1e300: type=2 [1e+300] int=0 err=3
+  'nan'::DOUBLE: type=2 [nan] int=0 err=3
+  -12.34::DECIMAL(4, 2): type=2 [-12.34] int=-12
+  -12345.67::DECIMAL(9, 2): type=2 [-12345.67] int=-12345
+  9007199254740993.99::DECIMAL(18, 2): type=2 [9007199254740993.99] int=9007199254740993
+  -12345678901234567890.12::DECIMAL(38, 2): type=2 [-12345678901234567890.12] int=0 err=3
+  '12': type=3 [12] int=12
+  'abc': type=3 [abc] int=0 err=3
+  '1.5e3': type=3 [1.5e3] int=1500
+  '': type=3 [] int=0 err=3
+  'exactly 12 c': type=3 [exactly 12 c] int=0 err=3
+  'a string of more than twelve characters': type=3 [a string of more than twelve characters] int=0 err=3
+  DATE '2026-10-28': type=3 [2026-10-28] int=0 err=3
+  TIME '14:30:05.000001': type=3 [14:30:05.000001] int=0 err=3
+  TIMESTAMP '2026-10-28 14:30:05.000001': type=3 [2026-10-28 14:30:05.000001] int=0 err=3
+  TIMESTAMP_S '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05] int=0 err=3
+  TIMESTAMP_MS '2026-10-28 14:30:05.001': type=3 [2026-10-28 14:30:05.001] int=0 err=3
+  TIMESTAMP_NS '2026-10-28 14:30:05.000000001': type=3 [2026-10-28 14:30:05.000000001] int=0 err=3
+  TIMESTAMPTZ '2026-10-28 14:30:05+02': type=3 [2026-10-28 12:30:05+00] int=0 err=3
+  TIMETZ '14:30:05+02': type=3 [14:30:05+02] int=0 err=3
+  INTERVAL 3 DAY: type=3 [3 days] int=0 err=3
+  'e4eaaaf2-d142-11e1-b3e4-080027620cdd'::UUID: type=3 [e4eaaaf2-d142-11e1-b3e4-080027620cdd] int=0 err=3
+  'b'::ENUM('a', 'b'): type=3 [b] int=0 err=3
+  [1, 2]: type=3 err=2 int=0 err=3
+  {'a': 1}: type=3 err=2 int=0 err=3
+  CAST([1, 2] AS VARCHAR): type=3 [[1, 2]] int=0 err=3
+  NULL::INTEGER[]: type=0 [] int=0
+an integer as a real: ok
+text that is no number as a real: ok
+text bound to a BLOB: ok
+text that is not UTF-8: ok
+a time stamp bound to a TIMESTAMPTZ is UTC: ok
+
+== Close
+the open transaction was rolled back: ok
+Step afterwards: ok
+Prepare afterwards: ok
+Commit afterwards: ok
+open again: ok

@@ -376,6 +376,9 @@ BEGIN
 END Begin;
 
 PROCEDURE (c: Connection) Commit* (): BOOLEAN;
+(* Commit the transaction: TRUE only if what it did is saved.  A driver
+   whose database answers COMMIT with success, but rolls back, after a
+   statement has failed overrides this. *)
 BEGIN
   RETURN c.Exec("COMMIT")
 END Commit;

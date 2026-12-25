@@ -77,6 +77,7 @@ The user decided D1 to D7 on 2026-10-27.
 | D6 | PostgreSQL parameter and result format | **Decided: text** for both. `BindInt` and `BindReal` format the value as text, and `ColumnInt` and `ColumnReal` parse it. The server infers each parameter's type, and every column type can be read, at least as text. Binary would need exact types for every parameter and a decoder for every result type. libpq sets the format per parameter, so a later `BindBlob` can use binary for its parameters alone. |
 | D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. On 2026-12-10 a note was added at the top of each saying it is the original and pointing to its working copy. |
 | D8 | The EmberSQL driver | **Decided on 2026-12-24**; see "After Phase 6: the EmberSQL driver". |
+| D9 | The DuckDB driver | **Decided on 2026-12-25**; see "After Phase 6: the DuckDB driver". |
 
 ## Phase 0: Scaffolding
 
@@ -602,7 +603,50 @@ Fedora's debuginfod server, and `check-valgrind` now stops it from doing so.
 and `TEXT`. It was left as it is, a program that moves from SQLite to
 PostgreSQL unchanged.
 
+## After Phase 6: the DuckDB driver
+
+A trial with DuckDB 2.0.1 on 2026-12-25 ran `Conformance` and `DbDemo` with
+no change but the import. The user decided:
+
+1. **A result is always held whole**, for `PrepareQuery` too. While a streamed
+   result is open, DuckDB refuses every other statement on the connection,
+   which `PrepareQuery` promises to allow. The functions for it are also
+   deprecated, and it saved no memory on 3 million short rows.
+2. **`Commit` tells the truth.** After a statement has failed, DuckDB answers
+   `COMMIT` with success and saves nothing. `DbDuckdb` now rolls back and
+   returns FALSE with `errSql`. `DbPostgres` had the same fault, and the same
+   fix. `Conformance` checks every driver: `Commit` is TRUE exactly when the
+   rows are there afterwards.
+3. **Nested values give `errSql`** when read. `CAST(... AS VARCHAR)` in the
+   SQL turns them into text.
+4. **The build looks in `DUCKDB_DIR`**, then asks `pkg-config`. DuckDB's
+   release archive has no `.pc` file.
+
+Found on the way:
+
+- Opening one file twice in one program with `duckdb_open_ext` succeeds, and
+  gives two databases that do not know of each other. DuckDB's lock on the
+  file does not work within one process. The driver opens everything through
+  one instance cache, which shares the database.
+- DuckDB gives an `INSERT` a column called `Count`, and `BEGIN` one called
+  `Success`. The driver hides them. It counts the rows of a `RETURNING`
+  itself, as DuckDB reports 0 changes.
+- The session's time zone is the computer's, so the driver sets it to UTC.
+- `duckdb_result` and `duckdb_string_t` are passed by value, so the reading
+  of results is in `DbDuckdb.c`.
+
+**Done.** `Conformance` gives the same output as with the other databases,
+under both size models, and `TestDuckdb` tests the rest, also under valgrind.
+Not covered: two processes and one file (in the trial the second was
+refused), and any version but 2.0.1.
+
 ## Bugs
+
+- **`Commit` on PostgreSQL returned TRUE although nothing was saved**, if a
+  statement in the transaction had failed (found 2026-12-25, while looking
+  into DuckDB, which does the same). The server answers `COMMIT` with the
+  command tag `ROLLBACK` and no error. **Fixed** (2026-12-25): see "After
+  Phase 6: the DuckDB driver".
 
 - **The `GNUmakefile` does not pass pkg-config's flags for libpq and
   SQLite to poc** (found 2026-11-17, installing on terhali and erekose).

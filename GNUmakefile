@@ -19,9 +19,16 @@
 # DbEmbersql needs EmberSQL, and is left out in the same way if pkg-config
 # does not find it.  EMBERSQL=yes or EMBERSQL=no overrides the test.
 #
+# DbDuckdb needs DuckDB 2.0 or later.  Its release archive has no .pc file,
+# so DUCKDB_DIR names the directory it was unpacked in, with duckdb.h and
+# libduckdb.so; without that, pkg-config is asked for duckdb.  If neither
+# finds it, it is left out in the same way.  DUCKDB=yes or DUCKDB=no overrides
+# the test.
+#
 # The include and library directories of libpq, SQLite and EmberSQL come
 # from pkg-config (on the BSDs they are under /usr/local or /usr/pkg), and
-# SQLITE_FLAGS, PQ_FLAGS and EMBERSQL_FLAGS, as poc arguments, override them.
+# SQLITE_FLAGS, PQ_FLAGS, EMBERSQL_FLAGS and DUCKDB_FLAGS, as poc arguments,
+# override them.
 #
 # Modules compiled under -O2 cannot be mixed with modules compiled under -OC,
 # so each size model builds separately: the libraries in
@@ -52,7 +59,8 @@ DB_SOURCES := src/Db.Mod src/DbCStrings.Mod
 SQLITE_SOURCES := src/DbSqlite.Mod
 POSTGRES_SOURCES := src/DbPostgres.Mod src/DbPostgres.c
 EMBERSQL_SOURCES := src/DbEmbersql.Mod src/DbEmbersql.c
-ALL_LIBRARIES := db db-sqlite db-postgres db-embersql
+DUCKDB_SOURCES := src/DbDuckdb.Mod src/DbDuckdb.c
+ALL_LIBRARIES := db db-sqlite db-postgres db-embersql db-duckdb
 
 # POSTGRES is yes when pkg-config finds libpq 17 or later.
 ifndef POSTGRES
@@ -62,6 +70,15 @@ endif
 # EMBERSQL is yes when pkg-config finds EmberSQL.
 ifndef EMBERSQL
 EMBERSQL := $(shell pkg-config --exists embersql 2>/dev/null && echo yes || echo no)
+endif
+
+# DUCKDB is yes when DUCKDB_DIR is given or pkg-config finds DuckDB.
+ifndef DUCKDB
+ifneq ($(DUCKDB_DIR),)
+DUCKDB := yes
+else
+DUCKDB := $(shell pkg-config --exists 'duckdb >= 2.0' 2>/dev/null && echo yes || echo no)
+endif
 endif
 
 # $(call pkg-flags,<package>,<fallback libraries>) gives pkg-config's flags
@@ -105,6 +122,25 @@ LIBRARIES := $(filter-out db-embersql,$(LIBRARIES))
 else
 $(error EMBERSQL must be yes or no, not "$(EMBERSQL)")
 endif
+# DuckDB's directory is a run path for the same reason.
+ifeq ($(DUCKDB),yes)
+ifndef DUCKDB_FLAGS
+ifneq ($(DUCKDB_DIR),)
+ifeq ($(wildcard $(DUCKDB_DIR)/duckdb.h),)
+$(error DUCKDB_DIR is $(DUCKDB_DIR), which has no duckdb.h)
+endif
+DUCKDB_FLAGS := -c-flag -I$(abspath $(DUCKDB_DIR)) -link -L$(abspath $(DUCKDB_DIR)) -link -lduckdb \
+  -link -Wl$(comma)-rpath$(comma)$(abspath $(DUCKDB_DIR))
+else
+DUCKDB_FLAGS := $(strip $(call pkg-flags,duckdb,-lduckdb) \
+  $(foreach d,$(shell pkg-config --libs-only-L duckdb 2>/dev/null),-link -Wl$(comma)-rpath$(comma)$(abspath $(patsubst -L%,%,$(d)))))
+endif
+endif
+else ifeq ($(DUCKDB),no)
+LIBRARIES := $(filter-out db-duckdb,$(LIBRARIES))
+else
+$(error DUCKDB must be yes or no, not "$(DUCKDB)")
+endif
 VARIANTS := $(MODELS) $(addsuffix -g,$(MODELS))
 
 # $(call variant-flags,<variant>) gives poc's flags for a variant: O2-g gives
@@ -120,6 +156,9 @@ ifneq ($(POSTGRES),yes)
 endif
 ifneq ($(EMBERSQL),yes)
 	@echo "poDB: EmberSQL was not found, so db-embersql was not built."
+endif
+ifneq ($(DUCKDB),yes)
+	@echo "poDB: DuckDB was not found (is DUCKDB_DIR set?), so db-duckdb was not built."
 endif
 
 # install copies each library, in each variant, into $(POCLIBDIR).  A
@@ -140,7 +179,8 @@ install: all
 # module's .sym and .owner.  It leaves other libraries' files alone, and
 # removes a directory only when nothing is left in it.  The triple is poc's
 # target.
-MODULES := $(basename $(notdir $(filter %.Mod,$(DB_SOURCES) $(SQLITE_SOURCES) $(POSTGRES_SOURCES) $(EMBERSQL_SOURCES))))
+MODULES := $(basename $(notdir $(filter %.Mod,$(DB_SOURCES) $(SQLITE_SOURCES) $(POSTGRES_SOURCES) $(EMBERSQL_SOURCES) \
+  $(DUCKDB_SOURCES))))
 INSTALLED_FILES := $(foreach l,$(ALL_LIBRARIES),$(l).library lib$(l).a lib$(l).so lib$(l).so.0.0) \
   $(foreach m,$(MODULES),$(m).sym $(m).owner)
 
@@ -216,6 +256,14 @@ ifeq ($(EMBERSQL),yes)
 else
 	@echo "== SKIPPED: EmberSQL under valgrind, because db-embersql was not built"
 endif
+ifeq ($(DUCKDB),yes)
+	@echo "== DuckDB only, under valgrind (-O2)"
+	rm -f $(BUILD)/O2/test/valgrind.duckdb*
+	$(VALGRIND) $(BUILD)/O2/test/TestDuckdb $(BUILD)/O2/test/valgrind.duckdb > $(BUILD)/O2/test/TestDuckdb-valgrind.out
+	diff -u test/TestDuckdb.expected $(BUILD)/O2/test/TestDuckdb-valgrind.out
+else
+	@echo "== SKIPPED: DuckDB under valgrind, because db-duckdb was not built"
+endif
 
 clean:
 	rm -rf $(BUILD)
@@ -240,6 +288,9 @@ $(LIBDIR)/db-postgres-%.stamp: $(POSTGRES_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN
 $(LIBDIR)/db-embersql-%.stamp: $(EMBERSQL_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
 	$(call build-library,$*,db-embersql,src/DbEmbersql.Mod,$(EMBERSQL_FLAGS))
 
+$(LIBDIR)/db-duckdb-%.stamp: $(DUCKDB_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
+	$(call build-library,$*,db-duckdb,src/DbDuckdb.Mod,$(DUCKDB_FLAGS))
+
 $(LIBDIR)/db-%.stamp: $(DB_SOURCES) $(POCBIN)
 	$(call build-library,$*,db,$(DB_SOURCES))
 
@@ -254,12 +305,13 @@ cd $(dir $(2)) && $(POC) -$(1) $(POCFLAGS) -library-path $(TOP)/$(LIBDIR) \
 endef
 
 # DbDemo and Conformance import every driver they can use, so that each
-# registers itself.  Without db-postgres or db-embersql the checks build them
+# registers itself.  Without one of the driver libraries the checks build them
 # from a copy with the missing drivers taken out of the import list.  The
 # copy's directory is named for what is missing, so that building with other
 # drivers does not find an old copy.
 # $(call any-driver-source,<model>,<source>) gives the source to build.
-MISSING := $(if $(filter no,$(POSTGRES)),DbPostgres) $(if $(filter no,$(EMBERSQL)),DbEmbersql)
+MISSING := $(if $(filter no,$(POSTGRES)),DbPostgres) $(if $(filter no,$(EMBERSQL)),DbEmbersql) \
+  $(if $(filter no,$(DUCKDB)),DbDuckdb)
 ifeq ($(strip $(MISSING)),)
 any-driver-source = $(2)
 else
@@ -319,6 +371,26 @@ ifeq ($(EMBERSQL),yes)
 	diff -u test/TestEmbersql.expected $(BUILD)/$*/test/TestEmbersql.out
 else
 	@echo "== SKIPPED: the EmberSQL checks (-$*), because db-embersql was not built"
+endif
+ifeq ($(DUCKDB),yes)
+	@echo "== conformance, DuckDB (-$*)"
+	$(BUILD)/$*/test/Conformance duckdb::memory: > $(BUILD)/$*/test/Conformance-duckdb.out
+	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-duckdb.out
+	@echo "== DbDemo, DuckDB (-$*)"
+	@mkdir -p $(BUILD)/$*/duckdb
+	sed '/^IMPORT /s/DbSqlite, DbPostgres;/DbDuckdb;/' examples/DbDemo.Mod > $(BUILD)/$*/duckdb/DbDemo.Mod
+	cd $(BUILD)/$*/duckdb && $(POC) -$* $(POCFLAGS) -library-path $(TOP)/$(LIBDIR) -o DbDemo DbDemo.Mod
+	rm -f $(BUILD)/$*/test/demo.duckdb*
+	$(BUILD)/$*/duckdb/DbDemo duckdb:$(BUILD)/$*/test/demo.duckdb > $(BUILD)/$*/test/DbDemo.out
+	$(BUILD)/$*/duckdb/DbDemo duckdb:$(BUILD)/$*/test/demo.duckdb >> $(BUILD)/$*/test/DbDemo.out
+	cat test/DbDemo.expected test/DbDemo.expected | diff -u - $(BUILD)/$*/test/DbDemo.out
+	@echo "== DuckDB only (-$*)"
+	$(call build-program,$*,test/TestDuckdb.Mod)
+	rm -f $(BUILD)/$*/test/TestDuckdb.duckdb*
+	$(BUILD)/$*/test/TestDuckdb $(BUILD)/$*/test/TestDuckdb.duckdb > $(BUILD)/$*/test/TestDuckdb.out
+	diff -u test/TestDuckdb.expected $(BUILD)/$*/test/TestDuckdb.out
+else
+	@echo "== SKIPPED: the DuckDB checks (-$*), because db-duckdb was not built"
 endif
 
 # check-postgres-<model> runs the PostgreSQL tests under <model>, against

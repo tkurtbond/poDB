@@ -5,6 +5,7 @@ MODULE Conformance;
      Conformance sqlite::memory:
      Conformance 'postgres:///podb_test?host=/path/to/socket&user=podb'
      Conformance embersql:test.fdb
+     Conformance duckdb::memory:
 
    It imports every driver, so the URL alone picks the driver.
 
@@ -20,7 +21,7 @@ MODULE Conformance;
    Error messages differ between databases, so it prints error codes, never
    messages. *)
 
-IMPORT Db, Out, Args, DbSqlite, DbPostgres, DbEmbersql;
+IMPORT Db, Out, Args, DbSqlite, DbPostgres, DbEmbersql, DbDuckdb;
 
 CONST
   table = "podb_conformance";
@@ -350,7 +351,7 @@ END TestText;
 (* ---- Transactions ---- *)
 
 PROCEDURE TestTransactions;
-  VAR before: HUGEINT;
+  VAR before: HUGEINT; saved, ok: BOOLEAN;
 BEGIN
   Heading("Transactions");
   before := Count();
@@ -361,7 +362,18 @@ BEGIN
   Check("begin", conn.Begin());
   Setup("INSERT INTO podb_conformance (id, name) VALUES (51, 'committed')");
   Check("commit", conn.Commit());
-  Check("one row after commit", Count() = before + 1)
+  Check("one row after commit", Count() = before + 1);
+
+  (* A failed statement undoes the whole transaction on PostgreSQL and
+     DuckDB, and only itself on SQLite and EmberSQL. *)
+  Check("begin", conn.Begin());
+  Setup("INSERT INTO podb_conformance (id, name) VALUES (52, 'before a failure')");
+  Error("a duplicate key", conn.Exec("INSERT INTO podb_conformance (id) VALUES (1)"));
+  saved := conn.Commit();
+  ok := saved = (conn.err = Db.noError);
+  Check("Commit tells whether the rows were saved", ok & (saved = (Count() = before + 2)));
+  Check("and ends the transaction", conn.Begin() & conn.Rollback());
+  Setup("DELETE FROM podb_conformance WHERE id = 52")
 END TestTransactions;
 
 

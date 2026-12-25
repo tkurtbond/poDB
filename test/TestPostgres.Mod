@@ -128,6 +128,23 @@ BEGIN
   Result("rollback after it", conn.Rollback())
 END TestCursors;
 
+PROCEDURE TestCommit;
+(* PostgreSQL answers COMMIT with success after a statement has failed, but
+   rolls back, so the driver must say so, even when it learns of the failure
+   only as Commit reads the rest of a result. *)
+  VAR s: Db.Statement; ok: BOOLEAN;
+BEGIN
+  ok := conn.Begin() & conn.Exec("SELECT nosuch");
+  Result("commit after a failed statement", conn.Commit());
+  Result("then a transaction", conn.Begin() & conn.Commit());
+  ok := conn.Begin();
+  IF ~conn.Prepare("SELECT 1 / (250 - n) FROM generate_series(1, 300) AS n", s) THEN HALT(1) END;
+  Show("rows before an error to come", StepSome(s, 10));
+  Result("commit then", conn.Commit());
+  s.Finalize;
+  Result("then a transaction", conn.Begin() & conn.Commit())
+END TestCommit;
+
 PROCEDURE ShowTime (label, sql: ARRAY OF CHAR; bind: BOOLEAN);
 (* Show the time stamp sql reads, with 2026-10-28 14:30:05 bound to its
    parameter if bind. *)
@@ -178,6 +195,7 @@ BEGIN
   ChangesReturning(250);
   ChangesReturning(200);
   TestCursors;
+  TestCommit;
   TestTimeZone;
   IF conn.Exec("SELECT 1") THEN Out.String("the connection still works") ELSE Out.String("FAIL: ") END;
   Out.Ln;

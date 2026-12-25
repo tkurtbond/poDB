@@ -11,6 +11,8 @@ the connection URL and the driver it imports.
 - `DbPostgres`: the PostgreSQL driver, on `libpq`.
 - `DbEmbersql`: the EmberSQL driver, on `libembersql`, which runs Firebird's
   engine inside the program on a database file.
+- `DbDuckdb`: the DuckDB driver, on `libduckdb`, a database in a file or in
+  memory made for analysing large tables.
 
 The design, and the reasons for it, are in
 [`doc/oberon-db-interface.md`](doc/oberon-db-interface.md).
@@ -28,6 +30,8 @@ The design, and the reasons for it, are in
   EmberSQL loads. `pkg-config` cannot tell an older 0.1.0 apart: programs
   then fail to link or to start, with that name undefined. Without EmberSQL the build leaves
   `DbEmbersql` out.
+- For `DbDuckdb`: DuckDB 2.0 or later (tested with 2.0.1), its header and
+  shared library. Without them the build leaves `DbDuckdb` out.
 - For `make check-postgres`: `postgresql-server`, for `initdb` and `pg_ctl`.
   The tests make and run a private cluster of their own, under `build/`.
 - For `make check-valgrind`: valgrind.
@@ -42,7 +46,7 @@ make install         # into ~/.local/lib/poc
 make uninstall       # remove them from ~/.local/lib/poc
 ```
 
-`make` builds four poc libraries, each in four variants (`O2`, `O2-g`,
+`make` builds five poc libraries, each in four variants (`O2`, `O2-g`,
 `OC`, `OC-g`) under `build/lib`:
 
 | Library | Modules | Links with |
@@ -51,6 +55,7 @@ make uninstall       # remove them from ~/.local/lib/poc
 | `db-sqlite` | `DbSqlite` | `-lsqlite3` |
 | `db-postgres` | `DbPostgres` | `-lpq` |
 | `db-embersql` | `DbEmbersql` | `-lembersql` |
+| `db-duckdb` | `DbDuckdb` | `-lduckdb` |
 
 The build asks `pkg-config` for libpq 17 or later. If it is not there,
 `make` builds only `db` and `db-sqlite`, says so, and `make install`
@@ -71,12 +76,26 @@ export PKG_CONFIG_PATH=~/.local/lib64/pkgconfig
 program that uses it needs no `LD_LIBRARY_PATH`. If you move EmberSQL,
 build poDB again.
 
+DuckDB's release archive for Linux, from its
+[installation page](https://duckdb.org/docs/2.0/installation.html?environment=c),
+has no `.pc` file. Unpack it in a directory that will stay, and name that in
+`DUCKDB_DIR`:
+
+```
+export DUCKDB_DIR=/opt/duckdb/2.0.1   # holds duckdb.h and libduckdb.so
+make
+```
+
+Without `DUCKDB_DIR` the build asks `pkg-config` for `duckdb`, and without
+either it leaves `db-duckdb` out. `DUCKDB=no` leaves it out regardless.
+`db-duckdb` records the directory too.
+
 The header and library directories of SQLite and libpq come from
 `pkg-config` too (on the BSDs they are under `/usr/local` or `/usr/pkg`);
 without `sqlite3.pc` the build links with plain `-lsqlite3`. On NetBSD
 each library directory is also made a run path (`-Wl,-R`), since its
-run-time linker does not search `/usr/pkg/lib`. `SQLITE_FLAGS`, `PQ_FLAGS`
-and `EMBERSQL_FLAGS`, given as poc arguments, override what `pkg-config` says:
+run-time linker does not search `/usr/pkg/lib`. `SQLITE_FLAGS`, `PQ_FLAGS`,
+`EMBERSQL_FLAGS` and `DUCKDB_FLAGS`, given as poc arguments, override what `pkg-config` says:
 
 ```
 make PQ_FLAGS='-c-flag -I/opt/pg/include -link -L/opt/pg/lib -link -lpq'
@@ -177,6 +196,11 @@ poDB cannot hide: auto-increment keys, typing, dialect features.
 - Every operation sets `conn.err` and `conn.msg`. `Step` returns FALSE both
   when the rows run out and when it fails, so check `conn.err` after a
   stepping loop.
+- `Commit` returns TRUE only if the transaction's changes are saved. On
+  PostgreSQL and DuckDB a statement that fails undoes the whole transaction:
+  nothing else can run in it, and `Commit` rolls it back and gives `errSql`.
+  On SQLite and EmberSQL only the failed statement is undone. SQL of your
+  own, `conn.Exec("COMMIT")`, does not have this check.
 - `Finalize` every statement and `Close` every connection. The collector
   frees the Oberon records, but not the database's handles.
 - `ColumnText` truncates a value to fit the buffer, and always ends it with
@@ -372,6 +396,55 @@ is bound rather than in `Step`. Either way `Step` reports it too.
   used after it.
 - EmberSQL's own limits apply: one user at a time per file, no use after
   `fork`, and not in a program that also loads Firebird's client library.
+
+## The DuckDB driver
+
+**URLs.** They have the same forms as SQLite's:
+
+| URL | Database |
+|---|---|
+| `duckdb:demo.duckdb` | the file `demo.duckdb`, relative to the current directory |
+| `duckdb:///abs/file.duckdb` | the file `/abs/file.duckdb` |
+| `duckdb::memory:` or `duckdb:///:memory:` | a new in-memory database |
+
+The file is created if it does not exist.
+
+**SQL.** DuckDB follows PostgreSQL's dialect, and takes much of SQLite's too.
+`DbDemo` runs on it with no change but the import.
+
+**Types.**
+
+| DuckDB type | `ColumnType` |
+|---|---|
+| the integer types, `HUGEINT` included | `typeInt` |
+| `BOOLEAN` | `typeInt`, reading as 1 or 0 |
+| `FLOAT`, `DOUBLE`, `DECIMAL` | `typeReal` |
+| `BLOB` | `typeBlob` |
+| NULL, any type | `typeNull` |
+| anything else | `typeText` |
+
+DuckDB converts a bound value to the type it needs when the statement runs.
+Text that does not suit the type then makes `Step` fail with `errSql`, but a
+number with too many decimal places is **rounded**: 2.5 bound to an `INTEGER`
+is stored as 3.
+
+**Limits.**
+
+- **One process at a time** can have a file open. Another gets an error from
+  `Db.Open`. Connections within one program share the file.
+- **A result is held in memory** until its last row, `Reset` or `Finalize`,
+  also with `PrepareQuery`. DuckDB can stream a result, but then nothing else
+  can run on the connection.
+- Reading a list, struct, map or other nested value gives `errSql`. Convert
+  it in the SQL: `CAST(tags AS VARCHAR)`.
+- `7 / 2` is 3.5, and `1 / 0` is `inf`. Use `//` for whole numbers.
+- `INTEGER PRIMARY KEY` does not number rows by itself. Use a sequence.
+- The driver sets the session's `TimeZone` to `UTC`, so `ColumnDateTime`
+  reads a `TIMESTAMPTZ` in UTC and a bound time stamp is taken as UTC.
+- DuckDB downloads an extension by itself when the SQL needs one that is not
+  built in. `SET autoinstall_known_extensions = false` stops that.
+- DuckDB uses threads of its own, one for each processor. `SET threads = 2`
+  limits them.
 
 ## License
 

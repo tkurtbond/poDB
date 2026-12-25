@@ -2,7 +2,7 @@
 
 **Goal:** write application code once against a single interface, start development on SQLite, and move to PostgreSQL later by changing little more than the connection URL.
 
-**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. A third driver, `DbEmbersql`, was added on 2026-12-25. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
+**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. A third driver, `DbEmbersql`, was added on 2026-12-25, and a fourth, `DbDuckdb`. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
 
 ---
 
@@ -23,8 +23,8 @@ The repository for poc (`tkurtbond/peaseblossom`) describes an Oberon-2 compiler
 The design has three layers.
 
 1. **`Db`**: abstract types and a driver registry. Application code imports only this (plus the driver modules it wants linked in).
-2. **Drivers** (`DbSqlite`, `DbPostgres`, `DbEmbersql`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
-3. **Native client libraries**: `libsqlite3`, `libpq` and `libembersql`, reached through poc's C-call mechanism.
+2. **Drivers** (`DbSqlite`, `DbPostgres`, `DbEmbersql`, `DbDuckdb`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
+3. **Native client libraries**: `libsqlite3`, `libpq`, `libembersql` and `libduckdb`, reached through poc's C-call mechanism.
 
 ### 2.1 Connection URLs
 
@@ -37,6 +37,8 @@ postgres://user:pw@host:5432/dbname
 postgresql:///dbname?host=/path/to/socket/dir
 embersql:relative/file.fdb
 embersql:///path/to/file.fdb
+duckdb:relative/file.duckdb
+duckdb::memory:
 ```
 
 `Db.Open(url, conn)` reads the scheme before the first `:`, finds the registered driver, and hands the full URL to that driver's `Open`.
@@ -216,6 +218,7 @@ END;
 | `ColumnCount` / `ColumnName` | `PQnfields` / `PQfname` on the description, so they work before the first `Step` |
 | `Changes` | `PQcmdTuples`, when `PQcmdStatus` is an `INSERT`, `UPDATE`, `DELETE` or `MERGE`; the connection's `Changes` is the last finished statement's, kept in the connection |
 | `Column*` | `PQgetvalue`, `PQgetisnull`, `PQftype`; numbers are parsed from text, a `boolean`'s `t` or `f` reads as `1` or `0`, and `ColumnBlob` unescapes a `bytea` with `PQunescapeBytea` |
+| `Commit` | `PQtransactionStatus`; if the transaction has failed, `ROLLBACK` and an error, since the server would answer `COMMIT` with success; else `COMMIT` |
 | `PrepareQuery` | As `Prepare`, and also `PQprepare` of `DECLARE podb_cursor_<n> NO SCROLL CURSOR FOR <query>` under the name `podb_declare_<n>` |
 | `Step` of a `PrepareQuery` statement | First call opens the cursor with `PQexecPrepared` of the `DECLARE`; a call that runs out of rows runs `FETCH <rows> FROM podb_cursor_<n>` with `PQexec`. A batch short of `rows` is the last, and closes the cursor |
 | `Reset` | Discards the rest of the result (as below), and closes a `PrepareQuery` statement's cursor with `PQclosePortal` (libpq 17 or later) |
@@ -245,6 +248,23 @@ A `PrepareQuery` statement avoids that. Each `FETCH` finishes before `Step` retu
 
 EmberSQL never converts or rounds, so the driver converts, but only where the result is exact: an integer to a `DOUBLE PRECISION` that can hold it, 1 or 0 to a `BOOLEAN`, a real number to the shortest decimal that reads back the same. Anything else fails when it is bound, with `errRange` if the type cannot hold the value and `errSql` if the type is wrong. Rows are computed as `Step` asks for them, so `Db`'s own `PrepareQuery` suits it.
 
+### DuckDB
+
+| `Db` operation | DuckDB C API |
+|---|---|
+| `Open` | `duckdb_get_or_create_from_cache`, with one instance cache for the program, then `duckdb_connect` and `SET SESSION TimeZone = 'UTC'` |
+| `Prepare` | `Db.Translate(sql, "$", …)`, then `duckdb_extract_statements` (to refuse several) and `duckdb_prepare_extracted_statement`, and `duckdb_bind_null` for each parameter |
+| `Bind*` | `duckdb_bind_null`, `_int64`, `_double`, `_varchar_length`, `_blob` |
+| `Step` | First call runs the statement with `duckdb_execute_prepared`; each call moves to the next row, and `duckdb_fetch_chunk` gives the next chunk of them |
+| `Changes` | `duckdb_rows_changed`, or the number of rows returned if there is a `RETURNING` |
+| `ColumnCount` / `ColumnName` | `duckdb_prepared_statement_column_count` / `_column_name`, without the column that DuckDB gives a statement with no result |
+| `Column*` | `duckdb_vector_get_data` and `duckdb_vector_get_validity`; a value becomes text through `duckdb_create_<type>` and `duckdb_get_varchar` |
+| `Commit` | `SELECT 1`, which fails if the transaction has; then `ROLLBACK` and an error, else `COMMIT` |
+| `Reset` / `Finalize` | `duckdb_destroy_result` / `duckdb_destroy_prepare` |
+| `Close` | Finalizes the statements still open, then `duckdb_disconnect` and `duckdb_close` |
+
+The C part, `DbDuckdb.c`, does the reading, because DuckDB passes `duckdb_result` and other records by value. A result is held whole. DuckDB can stream one, but then refuses every other statement on the connection until it ends, so `PrepareQuery` is `Db`'s own.
+
 ODBC (for example unixODBC) is an alternative single driver that could cover both databases, at the cost of an extra layer and driver-manager configuration.
 
 ## 4. Portability limits a wrapper cannot remove
@@ -256,7 +276,8 @@ ODBC (for example unixODBC) is an alternative single driver that could cover bot
 - **Reading a value as the wrong type.** SQLite converts any value to the type asked for: `ColumnInt` of the text `'abc'` is 0, with no error. The PostgreSQL driver parses the value's text, so `ColumnInt` of text that is not a number is 0 with `errRange`. Both truncate a real number toward zero for `ColumnInt`.
 - **Dialect features.** Date and time functions, upsert syntax (`ON CONFLICT`), and concurrency and locking behaviour differ. Stay within the common SQL subset, or isolate dialect-specific statements in one module.
 - **EmberSQL's SQL.** Firebird has no `TEXT`, `BYTEA`, `LIMIT`, `IF [NOT] EXISTS`, `VALUES` with several rows, or `SELECT` without `FROM`. A time stamp holds only multiples of 100 microseconds, and any other is refused. A table made in a transaction can be used only after `Commit`, and `Commit` is refused while a statement still has rows to give. The repository's `README.md` lists what to write instead.
-- **Concurrency.** SQLite allows one writer at a time. PostgreSQL's multi-user behaviour may expose problems that never appear in single-user SQLite testing.
+- **A failed statement in a transaction.** PostgreSQL and DuckDB undo the whole transaction, and refuse further statements in it. SQLite and EmberSQL undo only the statement. In every driver `conn.Commit` returns TRUE only if the changes are saved.
+- **Concurrency.** SQLite allows one writer at a time. Only one process at a time can open a DuckDB file. PostgreSQL's multi-user behaviour may expose problems that never appear in single-user SQLite testing.
 - **Result streaming.** The PostgreSQL driver streams a result in chunks, but only while the program runs no other statement on the connection. A statement run during a loop over another's rows makes the driver read the rest of the outer result into memory. For a very large result, use `conn.PrepareQuery` (section 2.10) or a second connection for the inner statements. `Reset` or `Finalize` partway through a `Prepare`d statement's result still reads and discards the rest of it.
 
 ## 5. Files
@@ -275,6 +296,7 @@ Both are the original design and are not built. The implementation is elsewhere 
 | `src/DbSqlite.Mod` | The SQLite driver |
 | `src/DbPostgres.Mod`, `src/DbPostgres.c` | The PostgreSQL driver, and its C part (`snprintf`, `strtoll`, the notice processor) |
 | `src/DbEmbersql.Mod`, `src/DbEmbersql.c` | The EmberSQL driver, and its C part (numbers as text, time zones) |
+| `src/DbDuckdb.Mod`, `src/DbDuckdb.c` | The DuckDB driver, and its C part (running statements and reading results) |
 | `examples/DbDemo.Mod` | `DbDemo`, started as a copy of `doc/DbDemo.Mod` |
 | `test/` | `Db`'s unit tests (on a mock driver), the conformance test every driver passes, tests of what only one driver does, and the PostgreSQL test cluster's scripts |
 
@@ -284,17 +306,18 @@ The three steps that were planned here are done: `DbSqlite` was written first an
 
 ### 6.1 Building and linking
 
-poDB is built as four poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`), `db-postgres` (`DbPostgres`) and `db-embersql` (`DbEmbersql`). The driver libraries are built with `-link -lsqlite3`, `-link -lpq` and `-link -lembersql`, which poc records, so a program that uses them is linked with the C library without naming it:
+poDB is built as five poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`), `db-postgres` (`DbPostgres`), `db-embersql` (`DbEmbersql`) and `db-duckdb` (`DbDuckdb`). The driver libraries are built with `-link -lsqlite3`, `-link -lpq`, `-link -lembersql` and `-link -lduckdb`, which poc records, so a program that uses them is linked with the C library without naming it:
 
 ```
 poc -library db src/Db.Mod src/DbCStrings.Mod
 poc -library-path . -link -lsqlite3 -library db-sqlite src/DbSqlite.Mod
 poc -library-path . -link -lpq -library db-postgres src/DbPostgres.Mod
 poc -library-path . -link -lembersql -library db-embersql src/DbEmbersql.Mod
+poc -library-path . -link -lduckdb -library db-duckdb src/DbDuckdb.Mod
 poc -library-path <dir> DbDemo.Mod
 ```
 
-poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`, `EMBERSQL_FLAGS`), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
+poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`, `EMBERSQL_FLAGS`, `DUCKDB_FLAGS`; DuckDB's may come from `DUCKDB_DIR` instead), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
 
 ### 6.2 Decisions
 
@@ -310,6 +333,7 @@ These were decided while planning the implementation (on 2026-10-27):
 | D6 | PostgreSQL parameters and results use text format. |
 | D7 | `doc/Db.Mod` and `doc/DbDemo.Mod` stay unchanged as part of the design, except for a note at the top of each (2026-12-10) that says so and points to its working copy and to section 6.3. |
 | D8 | Decided on 2026-12-24 for the EmberSQL driver: the scheme is `embersql:`; time stamps finer than 100 microseconds are refused with `errRange`; column names stay as Firebird gives them, in upper case unless quoted; and one `Conformance` serves every driver. |
+| D9 | Decided on 2026-12-25 for the DuckDB driver: the scheme is `duckdb:`; a result is held whole; in every driver `Commit` returns TRUE only if the changes are saved; and nested values give `errSql`. |
 
 ### 6.3 Where `src/Db.Mod` differs from `doc/Db.Mod`
 

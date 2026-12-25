@@ -35,3 +35,13 @@
    fun:malloc
    fun:GarbageCollectedHeap.*
 }
+
+# DuckDB makes its types for Arrow once, for each database it opens, and never
+# frees them.
+{
+   duckdb-arrow-types
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:_ZN6duckdb21ArrowTypeExtensionSet10InitializeERKNS_8DBConfigE
+}
