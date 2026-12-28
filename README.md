@@ -22,6 +22,8 @@ The design, and the reasons for it, are in
 - poc 0.9.0 or later (the Fedora package `peaseblossom`).
 - For `DbSqlite`: SQLite 3.37 or later and its development files
   (`sqlite-devel`). The driver uses `sqlite3_changes64`, which 3.37 added.
+  SQLite is required: the build stops without it, so that there is always
+  at least one driver.
 - For `DbPostgres`: libpq 17 or later and its development files
   (`libpq-devel`). The driver uses `PQclosePrepared`, which libpq 17 added.
   Without them the build leaves `DbPostgres` out (see below).
@@ -57,9 +59,15 @@ make uninstall       # remove them from ~/.local/lib/poc
 | `db-embersql` | `DbEmbersql` | `-lembersql` |
 | `db-duckdb` | `DbDuckdb` | `-lduckdb` |
 
-The build asks `pkg-config` for libpq 17 or later. If it is not there,
-`make` builds only `db` and `db-sqlite`, says so, and `make install`
-installs only those. `make check` then builds its test programs without
+`db` and `db-sqlite` are always built, and the build stops if SQLite 3.37 or
+later is not found. It asks `pkg-config` for `sqlite3`, or, if `pkg-config`
+knows no `sqlite3`, looks for `/usr/include/sqlite3.h`; giving `SQLITE_FLAGS`
+(below) skips the test. Each other driver's library is built only if its
+database is found; `make` says which it left out, and `make install`
+installs only what was built.
+
+For PostgreSQL the build asks `pkg-config` for libpq 17 or later. If it is
+not there, `db-postgres` is left out. `make check` then builds its test programs without
 `DbPostgres`, and `make check-postgres` reports that it skipped its tests.
 `make POSTGRES=no` leaves `db-postgres` out even when libpq is there, and
 `make POSTGRES=yes` builds it without asking `pkg-config`.
@@ -86,7 +94,7 @@ export DUCKDB_DIR=/opt/duckdb/2.0.1   # holds duckdb.h and libduckdb.so
 make
 ```
 
-Without `DUCKDB_DIR` the build asks `pkg-config` for `duckdb`, and without
+Without `DUCKDB_DIR`, or if it does not hold both files, the build asks `pkg-config` for `duckdb`, and without
 either it leaves `db-duckdb` out. `DUCKDB=no` leaves it out regardless.
 `db-duckdb` records the directory too.
 

@@ -686,6 +686,15 @@ refused), and any version but 2.0.1.
   (`-O2`'s are). **Fixed** (2026-11-17): `n := SYSTEM.VAL(SYSTEM.ADDRESS,
   LEN(out) - 1)`.
 
+- **The build did not check for every database** (found 2026-12-27,
+  installing on a host without DuckDB). A `DUCKDB_DIR` naming a directory
+  that was not there stopped every goal, even `clean`, and SQLite was never
+  looked for. **Fixed** (2026-12-27): DuckDB counts as found only if
+  `DUCKDB_DIR` holds its header and library or `pkg-config` has it, and
+  is left out otherwise, as PostgreSQL and EmberSQL are. SQLite is
+  required: the build stops with an error without it, so that poDB is never
+  built with no driver at all (the user's decision).
+
 ## Later, not scheduled
 
 - Finalizers (Phase 5, step 2): register a `GarbageCollectedHeap` finalizer

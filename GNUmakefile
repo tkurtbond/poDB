@@ -10,6 +10,14 @@
 #   make check-valgrind  each driver under valgrind, for leaks and memory errors
 #   make clean           remove build/
 #
+# DbSqlite is always built, so there is always at least one driver: the
+# build stops if SQLite 3.37 or later (for sqlite3_changes64) is not found.
+# If pkg-config knows no sqlite3, /usr/include/sqlite3.h is looked for
+# instead, since a system's own SQLite may have no .pc file.  Giving
+# SQLITE_FLAGS skips the test.  clean and uninstall do not need SQLite.
+#
+# Each other driver is built only if its database's library is there.
+#
 # DbPostgres needs libpq 17 or later (for PQclosePrepared), with its header
 # and link library.  If pkg-config does not find that, the build leaves out
 # db-postgres, the checks build their programs without DbPostgres, and the
@@ -62,6 +70,20 @@ EMBERSQL_SOURCES := src/DbEmbersql.Mod src/DbEmbersql.c
 DUCKDB_SOURCES := src/DbDuckdb.Mod src/DbDuckdb.c
 ALL_LIBRARIES := db db-sqlite db-postgres db-embersql db-duckdb
 
+# SQLite is required, except by goals that only delete files.
+# SQLITE_FOUND is yes when pkg-config finds SQLite 3.37 or later, or knows no
+# SQLite but its header is in /usr/include.
+ifndef SQLITE_FLAGS
+ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
+SQLITE_FOUND := $(shell if pkg-config --exists sqlite3 2>/dev/null; \
+  then pkg-config --exists 'sqlite3 >= 3.37' && echo yes; \
+  else test -f /usr/include/sqlite3.h && echo yes; fi)
+ifneq ($(SQLITE_FOUND),yes)
+$(error poDB needs SQLite 3.37 or later and its development files (sqlite-devel), which were not found; if they are somewhere unusual, set SQLITE_FLAGS)
+endif
+endif
+endif
+
 # POSTGRES is yes when pkg-config finds libpq 17 or later.
 ifndef POSTGRES
 POSTGRES := $(shell pkg-config --exists 'libpq >= 17' 2>/dev/null && echo yes || echo no)
@@ -72,9 +94,12 @@ ifndef EMBERSQL
 EMBERSQL := $(shell pkg-config --exists embersql 2>/dev/null && echo yes || echo no)
 endif
 
-# DUCKDB is yes when DUCKDB_DIR is given or pkg-config finds DuckDB.
+# DUCKDB is yes when DUCKDB_DIR holds DuckDB or pkg-config finds it.
+# DUCKDB_FOUND is DUCKDB_DIR if DuckDB's header and library are both in it.
+DUCKDB_FOUND := $(if $(DUCKDB_DIR),$(if $(wildcard $(DUCKDB_DIR)/duckdb.h),$(if \
+  $(wildcard $(DUCKDB_DIR)/libduckdb.*),$(DUCKDB_DIR))))
 ifndef DUCKDB
-ifneq ($(DUCKDB_DIR),)
+ifneq ($(DUCKDB_FOUND),)
 DUCKDB := yes
 else
 DUCKDB := $(shell pkg-config --exists 'duckdb >= 2.0' 2>/dev/null && echo yes || echo no)
@@ -125,12 +150,9 @@ endif
 # DuckDB's directory is a run path for the same reason.
 ifeq ($(DUCKDB),yes)
 ifndef DUCKDB_FLAGS
-ifneq ($(DUCKDB_DIR),)
-ifeq ($(wildcard $(DUCKDB_DIR)/duckdb.h),)
-$(error DUCKDB_DIR is $(DUCKDB_DIR), which has no duckdb.h)
-endif
-DUCKDB_FLAGS := -c-flag -I$(abspath $(DUCKDB_DIR)) -link -L$(abspath $(DUCKDB_DIR)) -link -lduckdb \
-  -link -Wl$(comma)-rpath$(comma)$(abspath $(DUCKDB_DIR))
+ifneq ($(DUCKDB_FOUND),)
+DUCKDB_FLAGS := -c-flag -I$(abspath $(DUCKDB_FOUND)) -link -L$(abspath $(DUCKDB_FOUND)) -link -lduckdb \
+  -link -Wl$(comma)-rpath$(comma)$(abspath $(DUCKDB_FOUND))
 else
 DUCKDB_FLAGS := $(strip $(call pkg-flags,duckdb,-lduckdb) \
   $(foreach d,$(shell pkg-config --libs-only-L duckdb 2>/dev/null),-link -Wl$(comma)-rpath$(comma)$(abspath $(patsubst -L%,%,$(d)))))
@@ -158,7 +180,7 @@ ifneq ($(EMBERSQL),yes)
 	@echo "poDB: EmberSQL was not found, so db-embersql was not built."
 endif
 ifneq ($(DUCKDB),yes)
-	@echo "poDB: DuckDB was not found (is DUCKDB_DIR set?), so db-duckdb was not built."
+	@echo "poDB: DuckDB was not found ($(if $(DUCKDB_DIR),DUCKDB_DIR is $(DUCKDB_DIR),DUCKDB_DIR is not set)), so db-duckdb was not built."
 endif
 
 # install copies each library, in each variant, into $(POCLIBDIR).  A

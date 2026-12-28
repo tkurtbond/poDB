@@ -179,7 +179,11 @@ reasons.
   Do not change EmberSQL's own repository from here: report problems to the
   user.
 - And for `db-duckdb` without DuckDB (`DUCKDB=yes` or `no`). Set
-  `DUCKDB_DIR` to the directory that holds `duckdb.h` and `libduckdb.so`.
+  `DUCKDB_DIR` to the directory that holds `duckdb.h` and `libduckdb.so`; a
+  `DUCKDB_DIR` that does not hold them counts as no DuckDB, not as an error.
+- SQLite 3.37 or later is required: without it the build stops with an error
+  (`clean` and `uninstall` still work), so poDB is never built with no driver
+  at all. `SQLITE_FLAGS` skips the test. The user decided this on 2026-12-27.
 - `make install`: install them in `$(POCLIBDIR)`, `~/.local/lib/poc` by
   default.
 - `make uninstall`: remove from `$(POCLIBDIR)` the files `make install` put
