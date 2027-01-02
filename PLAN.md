@@ -79,6 +79,7 @@ The user decided D1 to D7 on 2026-10-27.
 | D8 | The EmberSQL driver | **Decided on 2026-12-24**; see "After Phase 6: the EmberSQL driver". |
 | D9 | The DuckDB driver | **Decided on 2026-12-25**; see "After Phase 6: the DuckDB driver". |
 | D10 | The TenonSQL driver | **Decided on 2027-01-01**; see "After Phase 6: the TenonSQL driver". |
+| D11 | Whether others have changed the database | **Decided on 2027-01-02**; see "After Phase 6: `DataVersion`, and the TenonSQL of 2027-01-02". |
 
 ## Phase 0: Scaffolding
 
@@ -661,10 +662,11 @@ D8 and D9, and the user confirmed 2, 3 and 4 the same day:
 
 What differs from `DbEmbersql`:
 
-- TenonSQL reads no exponent in an exact number, so `DbTenonsql.c` writes a
-  `LONGREAL` for a `NUMERIC` without one.
-- Text that is not written as its type is (SQLSTATE 22018) comes as
-  `TENON_RANGE`. The driver gives `errSql` for it, as `DbEmbersql` does.
+- TenonSQL read no exponent in an exact number, so `DbTenonsql.c` wrote a
+  `LONGREAL` for a `NUMERIC` without one. (Not needed since 2027-01-02; see
+  below.)
+- Text that is not written as its type is (SQLSTATE 22018) came as
+  `TENON_RANGE`, and since 2027-01-02 comes as `TENON_FORMAT`. The driver gives `errSql` for it, as `DbEmbersql` does.
 - Resetting or finalizing a statement cannot fail: one that changes something
   does all of it, and commits it, in its first step.
 - `ColumnDateTime` reads dates and time stamps with `tenon_column_datetime`,
@@ -704,6 +706,30 @@ under valgrind. Nothing in poDB had to change.
 `SYSTEM.VAL(LONGINT, bytes)` in `ColumnBlob`, from a 4-byte address to an
 8-byte `LONGINT` under `-OC` on i386, looked wrong but is not: `SYSTEM.VAL`
 of an integer extends it.
+
+## After Phase 6: `DataVersion`, and the TenonSQL of 2027-01-02
+
+A new TenonSQL, still called 0.0.1, was installed on 2027-01-02. poDB worked
+with it unchanged. The user decided what to make of what it added:
+
+1. **`conn.DataVersion(VAR v): BOOLEAN` is in `Db`**, for every driver (D11). It
+   says whether another connection has changed the database, which ttkeeper
+   missed. `DbTenonsql` calls `tenon_data_version`, and `DbSqlite` runs `PRAGMA
+   data_version` without `Prepare` and `Step`, so that `conn.Changes()` stays.
+   PostgreSQL, EmberSQL and DuckDB cannot tell, and keep `Db`'s default, which
+   fails with the new error code `errUnsupported`.
+2. **The workarounds are gone.** TenonSQL now reads an exponent in an exact
+   number, and gives text in the wrong form a result code of its own,
+   `TENON_FORMAT`. An older 0.0.1 no longer works: it has no
+   `tenon_data_version`, so programs fail to link or to start.
+
+`TestDataVersion` is new, and tests the numbers with two connections to one
+file, on SQLite and on TenonSQL. `Conformance` checks every driver's answer.
+Not covered: a change made by another process.
+
+**Done.** Everything passed on atla under both size models, under valgrind, and
+without the optional drivers. The seven hosts of the table above passed too, with
+the same drivers as there.
 
 ## Bugs
 

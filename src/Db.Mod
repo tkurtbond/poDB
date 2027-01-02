@@ -54,6 +54,9 @@ MODULE Db;
        updated or deleted, once Step has returned FALSE; Reset sets it to 0.
        The connection's Changes is the Changes of the last statement whose
        Step returned FALSE at the end of its run, or 0 if that run failed.
+     - DataVersion is implemented only by a driver whose database can tell
+       other connections' changes from this one's; the default here fails
+       with errUnsupported.  It leaves the connection's Changes as it is.
 
    Booleans, dates and time stamps have no type code of their own.  They
    are bound and read by the procedures in the section "Booleans, dates and
@@ -72,6 +75,7 @@ CONST
   errSql* = 2;       (* prepare/execute failed *)
   errRange* = 3;     (* bad parameter index, unknown parameter name *)
   errDriver* = 4;    (* no driver for scheme, bad URL *)
+  errUnsupported* = 5;   (* this database has nothing that does it *)
 
   typeNull* = 0;
   typeInt* = 1;
@@ -411,6 +415,21 @@ PROCEDURE (c: Connection) Changes* (): HUGEINT;
 BEGIN
   RETURN 0
 END Changes;
+
+PROCEDURE (c: Connection) DataVersion* (VAR v: HUGEINT): BOOLEAN;
+(* Set v to a number that changes when another connection, in this program
+   or not, has committed a change to the database, so that a program which
+   keeps what it has read can tell when to read it again.  What c changes
+   itself does not count.  Compare only numbers that the same connection
+   gave, and only for equality.  In a transaction that has read something
+   the number stays, as does what c can read, so ask outside one.  FALSE,
+   with v = 0, if it fails.  This default always does, with errUnsupported:
+   only DbSqlite and DbTenonsql override it. *)
+BEGIN
+  v := 0;
+  SetError(c, errUnsupported, "this database cannot tell whether others have changed it");
+  RETURN FALSE
+END DataVersion;
 
 
 (* ---- Statement: numbered binding, implemented by drivers ---- *)

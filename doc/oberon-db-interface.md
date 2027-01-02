@@ -56,10 +56,10 @@ Oberon-2 has no dynamic loading, so a driver is only available if its module is 
 Oberon-2 has no interfaces, so abstraction is done with type-bound procedures on record types and type extension.
 
 - `Driver`: `Open(url): Connection`
-- `Connection`: `Close`, `Prepare`, `Changes`, plus `Exec`, `Begin`, `Commit`, `Rollback`
+- `Connection`: `Close`, `Prepare`, `Changes`, `DataVersion`, plus `Exec`, `Begin`, `Commit`, `Rollback`
 - `Statement`: parameter binding, stepping, and column access
 
-`Exec`, `Begin`, `Commit` and `Rollback` are written once in `Db`, on top of `Prepare` and `Step` (the latter three issue the SQL `BEGIN`, `COMMIT` and `ROLLBACK`). A driver therefore only has to implement `Open`, `Close`, `Prepare`, `Changes` and the `Statement` methods. The procedures for booleans, dates and times (section 2.9) are written once in `Db` too, on top of the integer and text procedures.
+`Exec`, `Begin`, `Commit` and `Rollback` are written once in `Db`, on top of `Prepare` and `Step` (the latter three issue the SQL `BEGIN`, `COMMIT` and `ROLLBACK`). A driver therefore only has to implement `Open`, `Close`, `Prepare`, `Changes` and the `Statement` methods. `DataVersion` is optional: `Db`'s own fails with `errUnsupported`. The procedures for booleans, dates and times (section 2.9) are written once in `Db` too, on top of the integer and text procedures.
 
 ### 2.3 API summary
 
@@ -72,6 +72,7 @@ Oberon-2 has no interfaces, so abstraction is done with type-bound procedures on
 | `conn.PrepareQuery(sql, rows, VAR stmt): BOOLEAN` | Prepare a query whose rows the database reads `rows` at a time, to be stepped inside a transaction (section 2.10); `rows` < 1 sets `errRange` |
 | `conn.Exec(sql): BOOLEAN` | Run a parameterless statement to its end, ignoring any result rows |
 | `conn.Changes(): HUGEINT` | Rows inserted, updated or deleted by the last statement whose `Step` returned FALSE at the end of its run, `Exec`'s included; 0 if that run failed |
+| `conn.DataVersion(VAR v): BOOLEAN` | Set `v` to a number that changes when another connection has committed a change; FALSE with `errUnsupported` if the database cannot tell (section 2.11) |
 | `conn.Begin() / Commit() / Rollback()` | Transactions |
 | `stmt.BindNull(i)` / `BindInt(i, v)` / `BindReal(i, v)` / `BindText(i, v)` | Bind parameters by number (1-based) |
 | `stmt.BindBlob(i, VAR v, n)` | Bind the `n` bytes `v[0]` … `v[n-1]`, which may include `0X`, as a BLOB (`bytea` on PostgreSQL); `n` outside `0` … `LEN(v)` sets `errRange` |
@@ -94,7 +95,7 @@ Oberon-2 has no interfaces, so abstraction is done with type-bound procedures on
 | `BindBoolByName`, `BindDateByName`, `BindDateTimeByName`, `ColumnBoolByName`, `ColumnDateTimeByName` | The same by name |
 
 Column type codes: `typeNull`, `typeInt`, `typeReal`, `typeText`, `typeBlob`.
-Error codes: `noError`, `errConnect`, `errSql`, `errRange`, `errDriver`.
+Error codes: `noError`, `errConnect`, `errSql`, `errRange`, `errDriver`, `errUnsupported`.
 
 ### 2.4 Conventions every driver must follow
 
@@ -197,6 +198,17 @@ END;
 
 `Db`'s default `PrepareQuery` checks `rows` and calls `Prepare`, which suits a database that computes each row as `Step` asks for it, as SQLite does. The PostgreSQL driver overrides it (section 3).
 
+### 2.11 Whether others have changed the database
+
+A program that keeps or shows what it has read can ask `conn.DataVersion(v)` now and then, which reads no table. If `v` is not what it was, another connection, in the same program or another, has committed a change, and it is time to read again.
+
+- What `conn` changes itself does not count, nor does a change that is rolled back.
+- Only numbers that the same connection gave can be compared, and only for equality.
+- In a transaction that has read something the number stays, as does everything the connection can read. So ask outside one.
+- It leaves `conn.Changes()` as it is.
+
+SQLite and TenonSQL can tell. PostgreSQL, EmberSQL and DuckDB have nothing that answers this without counting the connection's own changes too, so their drivers keep `Db`'s default, which returns FALSE with `v` = 0 and `errUnsupported`. A program for those databases can keep a counter in a table of its own, or on PostgreSQL use `NOTIFY` outside `Db`.
+
 ## 3. What each driver has to do
 
 ### SQLite
@@ -208,6 +220,7 @@ END;
 | `Bind*` | `sqlite3_bind_null`, `sqlite3_bind_int64`, `sqlite3_bind_double`, `sqlite3_bind_text`, `sqlite3_bind_blob` (`sqlite3_bind_zeroblob` for 0 bytes) |
 | `Step` | `sqlite3_step` (`SQLITE_ROW` means a row, `SQLITE_DONE` means finished) |
 | `Changes` | `sqlite3_changes64`, if `sqlite3_total_changes64` moved during the run (otherwise the count is another statement's); the connection's `Changes` is the last finished statement's, kept in the connection |
+| `DataVersion` | `PRAGMA data_version` |
 | `ColumnCount` / `ColumnName` | `sqlite3_column_count` / `sqlite3_column_name` |
 | `Column*` | `sqlite3_column_type`, `_int64`, `_double`, `_text`, `_blob` and `_bytes` |
 | `Reset` / `Finalize` | `sqlite3_reset` / `sqlite3_finalize` |
@@ -281,6 +294,7 @@ The C part, `DbDuckdb.c`, does the reading, because DuckDB passes `duckdb_result
 | `Bind*` | By `tenon_parameter_type`: `tenon_bind_int64`, `_bool`, `_double`, `_text`, `_blob`, or `_from_text` for a real number in an exact type, and for a date, a time stamp and any other type given as text |
 | `Step` | `tenon_step`, after a `tenon_reset` if the last run is over |
 | `Changes` | `tenon_changes`, once `tenon_step` has given `TENON_DONE` |
+| `DataVersion` | `tenon_data_version` |
 | `ColumnCount` / `ColumnName` | `tenon_column_count` / `tenon_column_name` |
 | `Column*` | `tenon_column_type` and `tenon_column_null`, and `tenon_column_int64`, `_double`, `_text` or `_blob`; a `NUMERIC` is parsed from text, and a `BOOLEAN` reads as `1` or `0` |
 | `ColumnDateTime` | `tenon_column_datetime` for a date or a time stamp, in UTC if it has a time zone |
@@ -364,6 +378,7 @@ These were decided while planning the implementation (on 2026-10-27):
 | D8 | Decided on 2026-12-24 for the EmberSQL driver: the scheme is `embersql:`; time stamps finer than 100 microseconds are refused with `errRange`; column names stay as Firebird gives them, in upper case unless quoted; and one `Conformance` serves every driver. |
 | D9 | Decided on 2026-12-25 for the DuckDB driver: the scheme is `duckdb:`; a result is held whole; in every driver `Commit` returns TRUE only if the changes are saved; and nested values give `errSql`. |
 | D10 | Decided on 2027-01-01 for the TenonSQL driver: the scheme is `tenonsql:`; a value that its type cannot hold exactly is refused; the session is in UTC; and a `Commit` that fails rolls back. |
+| D11 | Decided on 2027-01-02: `DataVersion` is in `Db`, for every driver, and a driver whose database cannot tell fails with `errUnsupported` (section 2.11). |
 
 ### 6.3 Where `src/Db.Mod` differs from `doc/Db.Mod`
 
@@ -378,6 +393,7 @@ These were decided while planning the implementation (on 2026-10-27):
 - **`Reset` keeps the parameters, and time zones** (2026-10-28): the SQLite driver's `Reset` no longer clears the parameters, as the PostgreSQL driver's never did (section 2.4). The PostgreSQL driver sets `TimeZone` to `UTC`, and `ColumnDateTime` accepts a zero offset (section 2.9).
 - **`PrepareQuery`** (2026-10-28): queries read a batch at a time through a PostgreSQL cursor (section 2.10).
 - **Failed binds** (2026-12-24): `Step` refuses to run a statement after a failed bind and reports the first one (section 2.4), through `SetBindError`, `BindFailed` and `ResetBindError`. Before, the next bind or `Step` cleared the error and the statement ran without the value. The message for an unknown parameter name now includes the name.
+- **`DataVersion`** (2027-01-02), and the error code `errUnsupported` (section 2.11).
 - **`Db.Open`** checks the scheme's length before copying it, rejects a URL with no scheme, sets `lastError` to `""` on success, and sets it to a message if a driver returns NIL without one.
 
 `examples/DbDemo.Mod` differs from `doc/DbDemo.Mod` only in its use of `HUGEINT`, in its default URL (`sqlite:demo.db`, a file in the current directory, where `sqlite:///demo.db` named `/demo.db`), in taking an optional URL from the command line, in importing both drivers, and in deleting the table's rows first so that it can run twice on one file.

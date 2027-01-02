@@ -36,8 +36,10 @@ The design, and the reasons for it, are in
   `DbEmbersql` out.
 - For `DbDuckdb`: DuckDB 2.0 or later (tested with 2.0.1), its header and
   shared library. Without them the build leaves `DbDuckdb` out.
-- For `DbTenonsql`: TenonSQL (tested with 0.0.1 of 2027-01-01), installed
-  with its `make install`. Without it the build leaves `DbTenonsql` out.
+- For `DbTenonsql`: TenonSQL 0.0.1 with `tenon_data_version`, added on
+  2027-01-02, installed with its `make install`. `pkg-config` cannot tell an
+  older 0.0.1 apart: programs then fail to link or to start, with that name
+  undefined. Without TenonSQL the build leaves `DbTenonsql` out.
 - For `make check-postgres`: `postgresql-server`, for `initdb` and `pg_ctl`.
   The tests make and run a private cluster of their own, under `build/`.
 - For `make check-valgrind`: valgrind.
@@ -245,6 +247,13 @@ poDB cannot hide: auto-increment keys, typing, dialect features.
   `conn.Changes()` gives the count of the last statement to finish, so after
   `conn.Exec(...)` it is the rows `Exec` changed. `Exec` runs its statement
   to the end, so an `UPDATE ... RETURNING` is counted whole.
+- `conn.DataVersion(v)` sets `v` to a number that changes when another
+  connection, in the same program or another, has committed a change. A
+  program that keeps what it has read can ask it now and then to know when to
+  read again. The program's own changes on `conn` do not count. Ask outside a
+  transaction, since the number stays in one that has read something. Only
+  SQLite and TenonSQL can tell: with the other drivers it returns FALSE, and
+  `conn.err` is `errUnsupported`.
 - For binary data, declare the column `BYTEA`, bind with `BindBlob` and read
   with `ColumnBlob`. SQLite accepts the type name and stores the bytes
   unchanged.
@@ -538,7 +547,7 @@ is bound rather than in `Step`. Either way `Step` reports it too.
 
 - A `LONGREAL` bound to a `NUMERIC` is the shortest decimal number that reads
   back as the same `LONGREAL`, so 12.1 is 12.1. To give a `NUMERIC` more than
-  15 digits, bind them as text with `BindText`.
+  15 digits, bind them as text with `BindText`, with an exponent or without.
 - **`BindReal` to a `REAL` column** takes only what a `REAL` can hold: 0.5, or
   an Oberon `REAL`, but not `0.1D0`, which gives `errRange`. Declare the
   column `DOUBLE PRECISION` to store any `LONGREAL`.

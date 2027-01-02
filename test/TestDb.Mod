@@ -455,6 +455,16 @@ BEGIN
 END TestTypes;
 
 
+PROCEDURE TestDataVersion;
+(* The mock driver does not implement it, so this is Db's default. *)
+  VAR v: HUGEINT; ok: BOOLEAN;
+BEGIN
+  v := 7;
+  ok := conn.DataVersion(v);
+  Out.String("DataVersion="); Bool(ok); Out.String(" v="); Out.Int(v, 0); ShowError(conn)
+END TestDataVersion;
+
+
 BEGIN
   TestTranslate;
   NEW(other); Db.Register(other, "other");
@@ -467,5 +477,6 @@ BEGIN
   TestColumns;
   TestExec;
   TestTypes;
+  TestDataVersion;
   conn.Close
 END TestDb.

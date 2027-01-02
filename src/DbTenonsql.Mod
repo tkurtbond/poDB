@@ -52,11 +52,9 @@ CONST
   (* tenonsql.h: flags for tenon_open *)
   openMemory = 4;
   (* SQLSTATEs *)
-  badForm = "22018";           (* text that is not written as its type is *)
   lostTransaction = "25P02";   (* an error undid the whole transaction *)
 
   numberLength = 32;   (* room for any number that C formats *)
-  exactLength = 400;   (* and for one without an exponent *)
 
 TYPE
   Statement = POINTER TO StatementDesc;
@@ -96,6 +94,7 @@ PROCEDURE ["C", "tenon_close"] CloseDatabase (db: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "tenon_errmsg"] ErrorMessage (db: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 PROCEDURE ["C", "tenon_sqlstate"] SqlState (db: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 PROCEDURE ["C", "tenon_in_transaction"] InTransaction (db: SYSTEM.ADDRESS): SYSTEM.INT32;
+PROCEDURE ["C", "tenon_data_version"] DataVersionOf (db, version: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "tenon_exec"] ExecuteScript (db, sql: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "tenon_prepare"] PrepareStatement (db, sql, stmt, tail: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "tenon_parameter_count"] ParameterCount (stmt: SYSTEM.ADDRESS): SYSTEM.INT32;
@@ -142,8 +141,6 @@ PROCEDURE ["C", "tenon_column_text"] ColumnTextOf (stmt: SYSTEM.ADDRESS;
 (* DbTenonsql.c *)
 PROCEDURE ["C", "podb_tenon_format_int"] FormatInt (v: SYSTEM.INT64; out, size: SYSTEM.ADDRESS);
 PROCEDURE ["C", "podb_tenon_format_real"] FormatReal (v: LONGREAL; out, size: SYSTEM.ADDRESS);
-PROCEDURE ["C", "podb_tenon_format_exact"] FormatExact (v: LONGREAL;
-    out, size: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "podb_tenon_exact_real"] ExactReal (v: SYSTEM.INT64; r: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "podb_tenon_parse_int"] ParseInt (s, v: SYSTEM.ADDRESS): SYSTEM.INT32;
 PROCEDURE ["C", "podb_tenon_parse_real"] ParseReal (s, v: SYSTEM.ADDRESS): SYSTEM.INT32;
@@ -341,6 +338,17 @@ BEGIN
   RETURN c.changes
 END Changes;
 
+PROCEDURE (c: Connection) DataVersion* (VAR v: HUGEINT): BOOLEAN;
+(* Set v to a number that changes when another connection has committed a
+   change; see Db. *)
+BEGIN
+  c.err := Db.noError; v := 0;
+  IF c.db = 0 THEN Db.SetError(c, Db.errSql, "DbTenonsql: the connection is closed")
+  ELSIF DataVersionOf(c.db, SYSTEM.ADR(v)) # tenonOk THEN SetTenonError(c, Db.errSql, c.db); v := 0
+  END;
+  RETURN c.err = Db.noError
+END DataVersion;
+
 
 (* ---- Statement: binding ---- *)
 
@@ -373,12 +381,13 @@ BEGIN
 END Bindable;
 
 PROCEDURE CheckBind (s: Statement; result: SYSTEM.INT32);
-(* Report a bind that TenonSQL refused. *)
+(* Report a bind that TenonSQL refused.  Text that is not written as its type
+   is has a result code of its own, TENON_FORMAT, and so gives errSql. *)
   VAR msg: Db.Message;
 BEGIN
   IF result # tenonOk THEN
     DbCStrings.Copy(ErrorMessage(s.db), msg);
-    IF (result = tenonRange) & ~StateIs(s.db, badForm) THEN Db.SetBindError(s, Db.errRange, msg)
+    IF result = tenonRange THEN Db.SetBindError(s, Db.errRange, msg)
     ELSE Db.SetBindError(s, Db.errSql, msg)
     END
   END
@@ -419,13 +428,14 @@ PROCEDURE (s: Statement) BindReal* (i: INTEGER; v: LONGREAL);
    exact type it is the shortest decimal number that reads as v, so 12.1 is
    12.1 in a NUMERIC; one with too many decimal places is refused.  So is,
    for a REAL, a number that only a DOUBLE PRECISION can hold. *)
-  VAR type: SYSTEM.INT32; digits: Number; exact: ARRAY exactLength OF CHAR;
+  VAR type: SYSTEM.INT32; digits: Number;
 BEGIN
   IF Bindable(s, i) THEN
     type := ParameterType(s.stmt, i);
     IF (type = integerType) OR (type = numericType) THEN
-      IF FormatExact(v, SYSTEM.ADR(exact), LEN(exact)) # 0 THEN
-        CheckBind(s, BindFromText(s.stmt, i, SYSTEM.ADR(exact), -1))
+      IF ABS(v) <= MAX(LONGREAL) THEN   (* FALSE for a NaN too *)
+        FormatReal(v, SYSTEM.ADR(digits), LEN(digits));
+        CheckBind(s, BindFromText(s.stmt, i, SYSTEM.ADR(digits), -1))
       ELSE Db.SetBindError(s, Db.errRange, "DbTenonsql: an infinity or NaN is not an exact number")
       END
     ELSIF type = textType THEN

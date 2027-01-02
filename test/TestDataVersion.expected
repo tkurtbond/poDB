@@ -1,0 +1,13 @@
+create: ok
+the first number: ok
+the same again: ok
+its own change does not count: ok
+another's does: ok
+but only once: ok
+nor one that is rolled back: ok
+in a transaction, not before the commit: ok
+and after it: ok
+a new table counts: ok
+it stays in a transaction that has read: ok
+and changes after it: ok
+a closed connection has none: ok

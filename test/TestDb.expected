@@ -323,4 +323,5 @@ mock: step
 missing bool=FALSE  err=3 msg=no such column name
 missing date=0/0/0 0:0:0.0  err=3 msg=no such column name
 mock: finalize
+DataVersion=FALSE v=0  err=5 msg=this database cannot tell whether others have changed it
 mock: close

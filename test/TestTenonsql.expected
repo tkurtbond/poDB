@@ -78,6 +78,11 @@ CALL gives its OUT as a row: ok
   small := '40000': err=3
   num := '12.50': type=2 [12.50]
   num := '12.505': err=3
+  num := '-1.25e1': type=2 [-12.50]
+  num := '5e-3': err=3
+  num := '1e': err=2
+  small := '1.2e3': type=1 [1200]
+  small := '1e-1': err=3
   dbl := '1.5e3': type=2 [1500.0]
   bool := 'TRUE': type=1 [1]
   bool := '0': type=1 [0]

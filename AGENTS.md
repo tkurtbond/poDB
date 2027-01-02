@@ -85,6 +85,12 @@ reasons.
   - The session's time zone is UTC.
   - `Commit` rolls back if it fails, so the transaction is over either way.
   - Without TenonSQL's `.pc` file the build leaves the driver out.
+- **D11** (2027-01-02): `Connection.DataVersion`, whether another connection has
+  changed the database, is in `Db` for every driver, not in `DbTenonsql` alone.
+  - `Db`'s default fails with `errUnsupported`, a new error code. `DbSqlite` and
+    `DbTenonsql` override it.
+  - `DbTenonsql` needs the TenonSQL of 2027-01-02 or later, and has no
+    workarounds for an older one.
 
 ## The compiler: the installed poc, not a source build
 

@@ -250,6 +250,7 @@ BEGIN
   Real("num", "infinity", inf); Real("dbl", "infinity", inf);
   Heading("Text bound");
   Text("small", "12"); Text("small", "x"); Text("small", "40000"); Text("num", "12.50"); Text("num", "12.505");
+  Text("num", "-1.25e1"); Text("num", "5e-3"); Text("num", "1e"); Text("small", "1.2e3"); Text("small", "1e-1");
   Text("dbl", "1.5e3"); Text("bool", "TRUE"); Text("bool", "0"); Text("bool", "yes");
   Text("txt", "1234567890"); Text("txt", "12345678901");
   Text("bin", "616263");   (* the characters, not hexadecimal *)

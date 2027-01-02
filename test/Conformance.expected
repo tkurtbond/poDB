@@ -192,3 +192,8 @@ commit: ok
 
 == Many statements
 1000 statements prepared and finalized: ok
+
+== DataVersion
+a number, or errUnsupported: ok
+the connection's Changes stays: ok
+the connection still works: ok

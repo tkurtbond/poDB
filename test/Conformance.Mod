@@ -33,6 +33,7 @@ VAR
   conn: Db.Connection;
   embersql: BOOLEAN;   (* the database is EmberSQL's *)
   noBytea: BOOLEAN;    (* the database has BLOB, not BYTEA *)
+  hasVersion: BOOLEAN;   (* the driver implements DataVersion *)
 
 
 (* ---- Output helpers ---- *)
@@ -954,6 +955,25 @@ BEGIN
 END TestMany;
 
 
+(* ---- Changes that others made ---- *)
+
+PROCEDURE TestDataVersion;
+(* TestDataVersion.Mod tests the numbers, which takes two connections. *)
+  VAR v: HUGEINT; ok: BOOLEAN;
+BEGIN
+  Heading("DataVersion");
+  Setup("DELETE FROM podb_conformance");
+  Setup("INSERT INTO podb_conformance (id, name) VALUES (1, 'v')");
+  v := 7;
+  ok := conn.DataVersion(v);
+  IF hasVersion THEN Check("a number, or errUnsupported", ok & (conn.err = Db.noError))
+  ELSE Check("a number, or errUnsupported", ~ok & (conn.err = Db.errUnsupported) & (v = 0))
+  END;
+  Check("the connection's Changes stays", conn.Changes() = 1);
+  Check("the connection still works", Count() = 1)
+END TestDataVersion;
+
+
 BEGIN
   IF Args.argc > 1 THEN Args.Get(1, url) ELSE url := "sqlite::memory:" END;
   IF ~Db.Open(url, conn) THEN
@@ -962,6 +982,7 @@ BEGIN
   END;
   embersql := HasScheme(url, "embersql:");
   noBytea := embersql OR HasScheme(url, "tenonsql:");
+  hasVersion := HasScheme(url, "sqlite:") OR HasScheme(url, "tenonsql:");
   CreateTable;
   TestBasics;
   TestColumns;
@@ -980,6 +1001,7 @@ BEGIN
   TestLong;
   TestQuery;
   TestMany;
+  TestDataVersion;
   Setup("DROP TABLE podb_conformance");
   conn.Close
 END Conformance.

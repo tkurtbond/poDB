@@ -236,6 +236,24 @@ BEGIN
   RETURN c.changes
 END Changes;
 
+PROCEDURE (c: Connection) DataVersion* (VAR v: HUGEINT): BOOLEAN;
+(* Set v to SQLite's data_version, which changes when another connection has
+   committed a change; see Db.  It does not go through Prepare and Step, so
+   that Changes stays as it is. *)
+  VAR stmt: SYSTEM.ADDRESS; result: SYSTEM.INT32; sql: ARRAY 24 OF CHAR;
+BEGIN
+  c.err := Db.noError; v := 0;
+  IF c.db = 0 THEN Db.SetError(c, Db.errSql, "DbSqlite: the connection is closed"); RETURN FALSE END;
+  sql := "PRAGMA data_version";
+  result := PrepareStatement(c.db, SYSTEM.ADR(sql), -1, SYSTEM.ADR(stmt), 0);
+  IF result = sqliteOk THEN result := StepStatement(stmt) END;
+  IF result = sqliteRow THEN v := ColumnInt64(stmt, 0)
+  ELSE SetSqliteError(c, Db.errSql, c.db)
+  END;
+  result := FinalizeStatement(stmt);   (* which takes 0 too *)
+  RETURN c.err = Db.noError
+END DataVersion;
+
 
 (* ---- Statement: binding ---- *)
 

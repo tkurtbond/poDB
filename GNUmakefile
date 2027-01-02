@@ -385,11 +385,15 @@ $(BUILD)/%/$(SOME_DRIVERS)/DbDemo.Mod: examples/DbDemo.Mod
 
 $(BUILD)/%/$(SOME_DRIVERS)/Conformance.Mod: test/Conformance.Mod
 	$(remove-drivers)
+
+$(BUILD)/%/$(SOME_DRIVERS)/TestDataVersion.Mod: test/TestDataVersion.Mod
+	$(remove-drivers)
 endif
 
 # check-<model> runs every test that needs no server under <model>.
 $(addprefix check-,$(MODELS)): check-%: $(addprefix $(LIBDIR)/,$(addsuffix -%.stamp,$(LIBRARIES))) \
-  $(call any-driver-source,%,examples/DbDemo.Mod) $(call any-driver-source,%,test/Conformance.Mod)
+  $(call any-driver-source,%,examples/DbDemo.Mod) $(call any-driver-source,%,test/Conformance.Mod) \
+  $(call any-driver-source,%,test/TestDataVersion.Mod)
 	@echo "== smoke test (-$*)"
 	$(call build-program,$*,test/SmokeSqlite.Mod,$(SQLITE_FLAGS))
 	$(BUILD)/$*/test/SmokeSqlite > $(BUILD)/$*/test/SmokeSqlite.out
@@ -415,6 +419,11 @@ $(addprefix check-,$(MODELS)): check-%: $(addprefix $(LIBDIR)/,$(addsuffix -%.st
 	$(call build-program,$*,$(call any-driver-source,$*,test/Conformance.Mod))
 	$(BUILD)/$*/test/Conformance sqlite::memory: > $(BUILD)/$*/test/Conformance-sqlite.out
 	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-sqlite.out
+	@echo "== DataVersion, SQLite (-$*)"
+	$(call build-program,$*,$(call any-driver-source,$*,test/TestDataVersion.Mod))
+	rm -f $(BUILD)/$*/test/TestDataVersion.db*
+	$(BUILD)/$*/test/TestDataVersion sqlite:$(BUILD)/$*/test/TestDataVersion.db > $(BUILD)/$*/test/TestDataVersion.out
+	diff -u test/TestDataVersion.expected $(BUILD)/$*/test/TestDataVersion.out
 ifeq ($(EMBERSQL),yes)
 	@echo "== conformance, EmberSQL (-$*)"
 	rm -f $(BUILD)/$*/test/Conformance.fdb
@@ -460,6 +469,10 @@ ifeq ($(TENONSQL),yes)
 	$(BUILD)/$*/tenonsql/DbDemo tenonsql:$(BUILD)/$*/test/demo.tenon > $(BUILD)/$*/test/DbDemo.out
 	$(BUILD)/$*/tenonsql/DbDemo tenonsql:$(BUILD)/$*/test/demo.tenon >> $(BUILD)/$*/test/DbDemo.out
 	cat test/DbDemo.expected test/DbDemo.expected | diff -u - $(BUILD)/$*/test/DbDemo.out
+	@echo "== DataVersion, TenonSQL (-$*)"
+	rm -f $(BUILD)/$*/test/TestDataVersion.tenon*
+	$(BUILD)/$*/test/TestDataVersion tenonsql:$(BUILD)/$*/test/TestDataVersion.tenon > $(BUILD)/$*/test/TestDataVersion.out
+	diff -u test/TestDataVersion.expected $(BUILD)/$*/test/TestDataVersion.out
 	@echo "== TenonSQL only (-$*)"
 	$(call build-program,$*,test/TestTenonsql.Mod)
 	rm -f $(BUILD)/$*/test/TestTenonsql.tenon*
