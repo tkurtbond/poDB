@@ -19,12 +19,12 @@ layers:
    type-bound procedures), a driver registry keyed by URL scheme, placeholder
    translation (`Db.Translate`), and binding and column reading by name,
    written once on top of each driver's numbered procedures.
-2. Drivers: `DbSqlite`, `DbPostgres`, `DbEmbersql` and `DbDuckdb`. Each
-   extends the three types and
+2. Drivers: `DbSqlite`, `DbPostgres`, `DbEmbersql`, `DbDuckdb` and
+   `DbTenonsql`. Each extends the three types and
    registers itself from its module body, so importing a driver is what makes
    it available.
-3. The native client libraries, `libsqlite3`, `libpq`, `libembersql` and
-   `libduckdb`, called through
+3. The native client libraries, `libsqlite3`, `libpq`, `libembersql`,
+   `libduckdb` and `libtenonsql`, called through
    poc's `["C"]` external procedures.
 
 The conventions in the design's section 2.4 bind every driver: parameters
@@ -44,8 +44,8 @@ reasons.
   `sqlite:///:memory:` is an in-memory database.
 - **D3:** there is one poc library for `Db` and one for each driver: `db`
   (`Db`, `DbCStrings`), `db-sqlite` (`-link -lsqlite3`), `db-postgres`
-  (`-link -lpq`), `db-embersql` (`-link -lembersql`) and `db-duckdb`
-  (`-link -lduckdb`).
+  (`-link -lpq`), `db-embersql` (`-link -lembersql`), `db-duckdb`
+  (`-link -lduckdb`) and `db-tenonsql` (`-link -ltenonsql`).
 - **D4:** parameters are numbered from 1 and columns from 0, as in the
   design.
 - **D5:** each PostgreSQL prepared statement gets a unique name per
@@ -78,6 +78,14 @@ reasons.
   - A nested value (list, struct) gives `errSql` when it is read.
   - The build takes DuckDB from `DUCKDB_DIR`, or `pkg-config`, and leaves the
     driver out without either.
+- **D10** (2027-01-01): the TenonSQL driver, `DbTenonsql`. These follow D8 and
+  D9; the user has not reviewed them yet.
+  - Its scheme is `tenonsql:`, with the forms that `sqlite:` has.
+  - A value that its type cannot hold exactly is refused with `errRange`,
+    a `LONGREAL` for a `REAL` column included.
+  - The session's time zone is UTC.
+  - `Commit` rolls back if it fails, so the transaction is over either way.
+  - Without TenonSQL's `.pc` file the build leaves the driver out.
 
 ## The compiler: the installed poc, not a source build
 
@@ -157,7 +165,7 @@ reasons.
 | Path | What it holds |
 |---|---|
 | `doc/` | The design: `oberon-db-interface.md`, with the original `Db.Mod` and `DbDemo.Mod` as part of it. **Never edit or build those two files** (apart from the note at the top of each, D7). |
-| `src/` | The library modules that are built and tested: `Db.Mod` (started as a copy of `doc/Db.Mod`), `DbCStrings.Mod`, `DbSqlite.Mod`, `DbPostgres.Mod` (+ `DbPostgres.c`), `DbEmbersql.Mod` (+ `DbEmbersql.c`), `DbDuckdb.Mod` (+ `DbDuckdb.c`) |
+| `src/` | The library modules that are built and tested: `Db.Mod` (started as a copy of `doc/Db.Mod`), `DbCStrings.Mod`, `DbSqlite.Mod`, `DbPostgres.Mod` (+ `DbPostgres.c`), `DbEmbersql.Mod` (+ `DbEmbersql.c`), `DbDuckdb.Mod` (+ `DbDuckdb.c`), `DbTenonsql.Mod` (+ `DbTenonsql.c`) |
 | `examples/` | `DbDemo.Mod` (started as a copy of `doc/DbDemo.Mod`) and other example programs |
 | `test/` | Test programs, the outputs they are expected to print, and the PostgreSQL test cluster scripts |
 | `build/` | Everything the build writes (ignored by git) |
@@ -181,6 +189,9 @@ reasons.
 - And for `db-duckdb` without DuckDB (`DUCKDB=yes` or `no`). Set
   `DUCKDB_DIR` to the directory that holds `duckdb.h` and `libduckdb.so`; a
   `DUCKDB_DIR` that does not hold them counts as no DuckDB, not as an error.
+- And for `db-tenonsql` without TenonSQL (`TENONSQL=yes` or `no`). It installs
+  itself in `~/.local` as EmberSQL does, so the same `PKG_CONFIG_PATH` finds
+  it. Do not change TenonSQL's own repository from here either.
 - SQLite 3.37 or later is required: without it the build stops with an error
   (`clean` and `uninstall` still work), so poDB is never built with no driver
   at all. `SQLITE_FLAGS` skips the test. The user decided this on 2026-12-27.
@@ -194,12 +205,14 @@ reasons.
   does not run the tests. The libraries depend on poc itself, so an upgrade
   of poc rebuilds them.
 - `make check`: run every test that needs no server (the `Db` unit tests, the
-  SQLite driver, the EmberSQL driver and the DuckDB driver) under `-O2` and `-OC`.
+  SQLite driver, the EmberSQL driver, the DuckDB driver and the TenonSQL
+  driver) under `-O2` and `-OC`.
 - `make check-postgres`: start the test cluster (if it is not running), run
   the PostgreSQL and cross-driver tests, then stop it.
 - `make check-all`: `check` plus `check-postgres`.
 - `make check-valgrind`: `Conformance` under valgrind with SQLite and
-  PostgreSQL, `TestEmbersql` with EmberSQL and `TestDuckdb` with DuckDB. It fails on a memory error
+  PostgreSQL, `TestEmbersql` with EmberSQL, `TestDuckdb` with DuckDB and
+  `TestTenonsql` with TenonSQL. It fails on a memory error
   or on any block left allocated at exit that is not the collector's. `test/valgrind.supp` hides what poc's conservative
   collector causes, and `test/valgrind-embersql.sh` picks out the driver's own
   reports from Firebird's. Run it after changing a driver.

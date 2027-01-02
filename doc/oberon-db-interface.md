@@ -2,7 +2,7 @@
 
 **Goal:** write application code once against a single interface, start development on SQLite, and move to PostgreSQL later by changing little more than the connection URL.
 
-**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. A third driver, `DbEmbersql`, was added on 2026-12-25, and a fourth, `DbDuckdb`. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
+**Status:** implemented. `Db`, `DbSqlite` and `DbPostgres` are built with poc 0.9.0 under both of its size models and tested against SQLite and PostgreSQL. A third driver, `DbEmbersql`, was added on 2026-12-25, and a fourth, `DbDuckdb`. A fifth, `DbTenonsql`, was added on 2027-01-01. The working code is in `src/`, `examples/` and `test/`, and the repository's `README.md` says how to build and use it. `Db.Mod` and `DbDemo.Mod` in this directory are kept as they were first written, before poc was available, apart from a note at the top of each that points to its working copy. [Section 6](#6-state-of-the-implementation) says where the working copies differ from them, and records the decisions made while implementing the design.
 
 ---
 
@@ -23,8 +23,8 @@ The repository for poc (`tkurtbond/peaseblossom`) describes an Oberon-2 compiler
 The design has three layers.
 
 1. **`Db`**: abstract types and a driver registry. Application code imports only this (plus the driver modules it wants linked in).
-2. **Drivers** (`DbSqlite`, `DbPostgres`, `DbEmbersql`, `DbDuckdb`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
-3. **Native client libraries**: `libsqlite3`, `libpq`, `libembersql` and `libduckdb`, reached through poc's C-call mechanism.
+2. **Drivers** (`DbSqlite`, `DbPostgres`, `DbEmbersql`, `DbDuckdb`, `DbTenonsql`): each extends the abstract types, overrides the abstract procedures, and registers itself under a URL scheme from its module body.
+3. **Native client libraries**: `libsqlite3`, `libpq`, `libembersql`, `libduckdb` and `libtenonsql`, reached through poc's C-call mechanism.
 
 ### 2.1 Connection URLs
 
@@ -39,6 +39,8 @@ embersql:relative/file.fdb
 embersql:///path/to/file.fdb
 duckdb:relative/file.duckdb
 duckdb::memory:
+tenonsql:relative/file.db
+tenonsql::memory:
 ```
 
 `Db.Open(url, conn)` reads the scheme before the first `:`, finds the registered driver, and hands the full URL to that driver's `Open`.
@@ -139,7 +141,7 @@ Named parameters are written once, in `Db`, so the drivers get them without extr
 
 Not handled: PostgreSQL operators that contain a question mark (some JSONB operators, such as `?|`). Avoid those in SQL that goes through `Db`, or use the equivalent functions (`jsonb_exists_any`).
 
-SQLite supports `:name` natively, but the translation is used for both backends so that the rules are identical. The EmberSQL driver does not use it, because Firebird knows no numbered placeholders. EmberSQL takes `?` and `:name` itself, and the driver fills `s.params` from its list and applies the same limits. One rule differs: EmberSQL ignores case in a parameter's name, so `:a` and `:A` are one parameter, under the name written first.
+SQLite supports `:name` natively, but the translation is used for both backends so that the rules are identical. The EmberSQL driver does not use it, because Firebird knows no numbered placeholders. EmberSQL takes `?` and `:name` itself, and the driver fills `s.params` from its list and applies the same limits. One rule differs: EmberSQL ignores case in a parameter's name, so `:a` and `:A` are one parameter, under the name written first. The TenonSQL driver does the same, for the same reasons: TenonSQL takes `?` and `:name` itself, ignores case, and knows no numbered placeholders.
 
 ### 2.7 Why are parameters 1-based and columns 0-based?
 
@@ -265,6 +267,25 @@ EmberSQL never converts or rounds, so the driver converts, but only where the re
 
 The C part, `DbDuckdb.c`, does the reading, because DuckDB passes `duckdb_result` and other records by value. A result is held whole. DuckDB can stream one, but then refuses every other statement on the connection until it ends, so `PrepareQuery` is `Db`'s own.
 
+### TenonSQL
+
+| `Db` operation | TenonSQL C API |
+|---|---|
+| `Open` | `tenon_open`, with `TENON_OPEN_MEMORY` for `:memory:`, then `SET TIME ZONE` to UTC |
+| `Prepare` | `tenon_prepare` with the SQL as it is, then `tenon_parameter_count` and `tenon_parameter_name` to fill `s.params`, and `tenon_bind_null` for each parameter |
+| `Bind*` | By `tenon_parameter_type`: `tenon_bind_int64`, `_bool`, `_double`, `_text`, `_blob`, or `_from_text` for a real number in an exact type, and for a date, a time stamp and any other type given as text |
+| `Step` | `tenon_step`, after a `tenon_reset` if the last run is over |
+| `Changes` | `tenon_changes`, once `tenon_step` has given `TENON_DONE` |
+| `ColumnCount` / `ColumnName` | `tenon_column_count` / `tenon_column_name` |
+| `Column*` | `tenon_column_type` and `tenon_column_null`, and `tenon_column_int64`, `_double`, `_text` or `_blob`; a `NUMERIC` is parsed from text, and a `BOOLEAN` reads as `1` or `0` |
+| `ColumnDateTime` | `tenon_column_datetime` for a date or a time stamp, in UTC if it has a time zone |
+| `Commit` | `COMMIT`, and `ROLLBACK` if that fails and the transaction is still open |
+| `Reset` / `Finalize` | `tenon_reset` / `tenon_finalize` |
+| `Close` | `tenon_finalize` for each statement still open, then `tenon_close` |
+| Error messages | `tenon_errmsg` |
+
+The conversions are those of the EmberSQL driver: only where the result is exact. Rows are computed as `Step` asks for them, so `Db`'s own `PrepareQuery` suits it.
+
 ODBC (for example unixODBC) is an alternative single driver that could cover both databases, at the cost of an extra layer and driver-manager configuration.
 
 ## 4. Portability limits a wrapper cannot remove
@@ -276,8 +297,9 @@ ODBC (for example unixODBC) is an alternative single driver that could cover bot
 - **Reading a value as the wrong type.** SQLite converts any value to the type asked for: `ColumnInt` of the text `'abc'` is 0, with no error. The PostgreSQL driver parses the value's text, so `ColumnInt` of text that is not a number is 0 with `errRange`. Both truncate a real number toward zero for `ColumnInt`.
 - **Dialect features.** Date and time functions, upsert syntax (`ON CONFLICT`), and concurrency and locking behaviour differ. Stay within the common SQL subset, or isolate dialect-specific statements in one module.
 - **EmberSQL's SQL.** Firebird has no `TEXT`, `BYTEA`, `LIMIT`, `IF [NOT] EXISTS`, `VALUES` with several rows, or `SELECT` without `FROM`. A time stamp holds only multiples of 100 microseconds, and any other is refused. A table made in a transaction can be used only after `Commit`, and `Commit` is refused while a statement still has rows to give. The repository's `README.md` lists what to write instead.
-- **A failed statement in a transaction.** PostgreSQL and DuckDB undo the whole transaction, and refuse further statements in it. SQLite and EmberSQL undo only the statement. In every driver `conn.Commit` returns TRUE only if the changes are saved.
-- **Concurrency.** SQLite allows one writer at a time. Only one process at a time can open a DuckDB file. PostgreSQL's multi-user behaviour may expose problems that never appear in single-user SQLite testing.
+- **TenonSQL's SQL.** It has `BLOB`, not `BYTEA`, compares only like with like (`id = '1'` is an error for an `INTEGER`), and wants one type for each parameter, known from the SQL. The repository's `README.md` lists what to write instead.
+- **A failed statement in a transaction.** PostgreSQL and DuckDB undo the whole transaction, and refuse further statements in it. SQLite, EmberSQL and TenonSQL undo only the statement. In every driver `conn.Commit` returns TRUE only if the changes are saved.
+- **Concurrency.** SQLite and TenonSQL allow one writer at a time. Only one process at a time can open a DuckDB file. PostgreSQL's multi-user behaviour may expose problems that never appear in single-user SQLite testing.
 - **Result streaming.** The PostgreSQL driver streams a result in chunks, but only while the program runs no other statement on the connection. A statement run during a loop over another's rows makes the driver read the rest of the outer result into memory. For a very large result, use `conn.PrepareQuery` (section 2.10) or a second connection for the inner statements. `Reset` or `Finalize` partway through a `Prepare`d statement's result still reads and discards the rest of it.
 
 ## 5. Files
@@ -297,6 +319,7 @@ Both are the original design and are not built. The implementation is elsewhere 
 | `src/DbPostgres.Mod`, `src/DbPostgres.c` | The PostgreSQL driver, and its C part (`snprintf`, `strtoll`, the notice processor) |
 | `src/DbEmbersql.Mod`, `src/DbEmbersql.c` | The EmberSQL driver, and its C part (numbers as text, time zones) |
 | `src/DbDuckdb.Mod`, `src/DbDuckdb.c` | The DuckDB driver, and its C part (running statements and reading results) |
+| `src/DbTenonsql.Mod`, `src/DbTenonsql.c` | The TenonSQL driver, and its C part (numbers as text) |
 | `examples/DbDemo.Mod` | `DbDemo`, started as a copy of `doc/DbDemo.Mod` |
 | `test/` | `Db`'s unit tests (on a mock driver), the conformance test every driver passes, tests of what only one driver does, and the PostgreSQL test cluster's scripts |
 
@@ -306,7 +329,7 @@ The three steps that were planned here are done: `DbSqlite` was written first an
 
 ### 6.1 Building and linking
 
-poDB is built as five poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`), `db-postgres` (`DbPostgres`), `db-embersql` (`DbEmbersql`) and `db-duckdb` (`DbDuckdb`). The driver libraries are built with `-link -lsqlite3`, `-link -lpq`, `-link -lembersql` and `-link -lduckdb`, which poc records, so a program that uses them is linked with the C library without naming it:
+poDB is built as six poc libraries, `db` (`Db`, `DbCStrings`), `db-sqlite` (`DbSqlite`), `db-postgres` (`DbPostgres`), `db-embersql` (`DbEmbersql`), `db-duckdb` (`DbDuckdb`) and `db-tenonsql` (`DbTenonsql`). The driver libraries are built with `-link -lsqlite3`, `-link -lpq`, `-link -lembersql`, `-link -lduckdb` and `-link -ltenonsql`, which poc records, so a program that uses them is linked with the C library without naming it:
 
 ```
 poc -library db src/Db.Mod src/DbCStrings.Mod
@@ -314,10 +337,11 @@ poc -library-path . -link -lsqlite3 -library db-sqlite src/DbSqlite.Mod
 poc -library-path . -link -lpq -library db-postgres src/DbPostgres.Mod
 poc -library-path . -link -lembersql -library db-embersql src/DbEmbersql.Mod
 poc -library-path . -link -lduckdb -library db-duckdb src/DbDuckdb.Mod
+poc -library-path . -link -ltenonsql -library db-tenonsql src/DbTenonsql.Mod
 poc -library-path <dir> DbDemo.Mod
 ```
 
-poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`, `EMBERSQL_FLAGS`, `DUCKDB_FLAGS`; DuckDB's may come from `DUCKDB_DIR` instead), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
+poc compiles `DbPostgres.c` as `DbPostgres`'s C part because it lies beside `DbPostgres.Mod`. A program built from the sources rather than the libraries names the C libraries itself: `poc -import-path src -link -lsqlite3 -link -lpq DbDemo.Mod`. The repository's `GNUmakefile` builds each library under `-O2` and `-OC`, with and without `-g`, and `make install` installs them. It takes each C library's include and library directories from `pkg-config` (`SQLITE_FLAGS`, `PQ_FLAGS`, `EMBERSQL_FLAGS`, `DUCKDB_FLAGS`, `TENONSQL_FLAGS`; DuckDB's may come from `DUCKDB_DIR` instead), and they are recorded with the link arguments, so on the BSDs too a program that uses the libraries needs none of them.
 
 ### 6.2 Decisions
 
@@ -334,6 +358,7 @@ These were decided while planning the implementation (on 2026-10-27):
 | D7 | `doc/Db.Mod` and `doc/DbDemo.Mod` stay unchanged as part of the design, except for a note at the top of each (2026-12-10) that says so and points to its working copy and to section 6.3. |
 | D8 | Decided on 2026-12-24 for the EmberSQL driver: the scheme is `embersql:`; time stamps finer than 100 microseconds are refused with `errRange`; column names stay as Firebird gives them, in upper case unless quoted; and one `Conformance` serves every driver. |
 | D9 | Decided on 2026-12-25 for the DuckDB driver: the scheme is `duckdb:`; a result is held whole; in every driver `Commit` returns TRUE only if the changes are saved; and nested values give `errSql`. |
+| D10 | Chosen on 2027-01-01 for the TenonSQL driver, after D8 and D9, and not yet reviewed by the user: the scheme is `tenonsql:`; a value that its type cannot hold exactly is refused; the session is in UTC; and a `Commit` that fails rolls back. |
 
 ### 6.3 Where `src/Db.Mod` differs from `doc/Db.Mod`
 

@@ -33,10 +33,13 @@
 # finds it, it is left out in the same way.  DUCKDB=yes or DUCKDB=no overrides
 # the test.
 #
-# The include and library directories of libpq, SQLite and EmberSQL come
+# DbTenonsql needs TenonSQL, and is left out in the same way if pkg-config
+# does not find it.  TENONSQL=yes or TENONSQL=no overrides the test.
+#
+# The include and library directories of libpq, SQLite, EmberSQL and TenonSQL come
 # from pkg-config (on the BSDs they are under /usr/local or /usr/pkg), and
-# SQLITE_FLAGS, PQ_FLAGS, EMBERSQL_FLAGS and DUCKDB_FLAGS, as poc arguments,
-# override them.
+# SQLITE_FLAGS, PQ_FLAGS, EMBERSQL_FLAGS, DUCKDB_FLAGS and TENONSQL_FLAGS, as
+# poc arguments, override them.
 #
 # Modules compiled under -O2 cannot be mixed with modules compiled under -OC,
 # so each size model builds separately: the libraries in
@@ -68,7 +71,8 @@ SQLITE_SOURCES := src/DbSqlite.Mod
 POSTGRES_SOURCES := src/DbPostgres.Mod src/DbPostgres.c
 EMBERSQL_SOURCES := src/DbEmbersql.Mod src/DbEmbersql.c
 DUCKDB_SOURCES := src/DbDuckdb.Mod src/DbDuckdb.c
-ALL_LIBRARIES := db db-sqlite db-postgres db-embersql db-duckdb
+TENONSQL_SOURCES := src/DbTenonsql.Mod src/DbTenonsql.c
+ALL_LIBRARIES := db db-sqlite db-postgres db-embersql db-duckdb db-tenonsql
 
 # SQLite is required, except by goals that only delete files.
 # SQLITE_FOUND is yes when pkg-config finds SQLite 3.37 or later, or knows no
@@ -104,6 +108,11 @@ DUCKDB := yes
 else
 DUCKDB := $(shell pkg-config --exists 'duckdb >= 2.0' 2>/dev/null && echo yes || echo no)
 endif
+endif
+
+# TENONSQL is yes when pkg-config finds TenonSQL.
+ifndef TENONSQL
+TENONSQL := $(shell pkg-config --exists tenonsql 2>/dev/null && echo yes || echo no)
 endif
 
 # $(call pkg-flags,<package>,<fallback libraries>) gives pkg-config's flags
@@ -163,6 +172,17 @@ LIBRARIES := $(filter-out db-duckdb,$(LIBRARIES))
 else
 $(error DUCKDB must be yes or no, not "$(DUCKDB)")
 endif
+# TenonSQL too installs itself in ~/.local by default.
+ifeq ($(TENONSQL),yes)
+ifndef TENONSQL_FLAGS
+TENONSQL_FLAGS := $(strip $(call pkg-flags,tenonsql,-ltenonsql) \
+  $(foreach d,$(shell pkg-config --libs-only-L tenonsql 2>/dev/null),-link -Wl$(comma)-rpath$(comma)$(abspath $(patsubst -L%,%,$(d)))))
+endif
+else ifeq ($(TENONSQL),no)
+LIBRARIES := $(filter-out db-tenonsql,$(LIBRARIES))
+else
+$(error TENONSQL must be yes or no, not "$(TENONSQL)")
+endif
 VARIANTS := $(MODELS) $(addsuffix -g,$(MODELS))
 
 # $(call variant-flags,<variant>) gives poc's flags for a variant: O2-g gives
@@ -181,6 +201,9 @@ ifneq ($(EMBERSQL),yes)
 endif
 ifneq ($(DUCKDB),yes)
 	@echo "poDB: DuckDB was not found ($(if $(DUCKDB_DIR),DUCKDB_DIR is $(DUCKDB_DIR),DUCKDB_DIR is not set)), so db-duckdb was not built."
+endif
+ifneq ($(TENONSQL),yes)
+	@echo "poDB: TenonSQL was not found, so db-tenonsql was not built."
 endif
 
 # install copies each library, in each variant, into $(POCLIBDIR).  A
@@ -202,7 +225,7 @@ install: all
 # removes a directory only when nothing is left in it.  The triple is poc's
 # target.
 MODULES := $(basename $(notdir $(filter %.Mod,$(DB_SOURCES) $(SQLITE_SOURCES) $(POSTGRES_SOURCES) $(EMBERSQL_SOURCES) \
-  $(DUCKDB_SOURCES))))
+  $(DUCKDB_SOURCES) $(TENONSQL_SOURCES))))
 INSTALLED_FILES := $(foreach l,$(ALL_LIBRARIES),$(l).library lib$(l).a lib$(l).so lib$(l).so.0.0) \
   $(foreach m,$(MODULES),$(m).sym $(m).owner)
 
@@ -286,6 +309,14 @@ ifeq ($(DUCKDB),yes)
 else
 	@echo "== SKIPPED: DuckDB under valgrind, because db-duckdb was not built"
 endif
+ifeq ($(TENONSQL),yes)
+	@echo "== TenonSQL only, under valgrind (-O2)"
+	rm -f $(BUILD)/O2/test/valgrind.tenon*
+	$(VALGRIND) $(BUILD)/O2/test/TestTenonsql $(BUILD)/O2/test/valgrind.tenon > $(BUILD)/O2/test/TestTenonsql-valgrind.out
+	diff -u test/TestTenonsql.expected $(BUILD)/O2/test/TestTenonsql-valgrind.out
+else
+	@echo "== SKIPPED: TenonSQL under valgrind, because db-tenonsql was not built"
+endif
 
 clean:
 	rm -rf $(BUILD)
@@ -313,6 +344,9 @@ $(LIBDIR)/db-embersql-%.stamp: $(EMBERSQL_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN
 $(LIBDIR)/db-duckdb-%.stamp: $(DUCKDB_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
 	$(call build-library,$*,db-duckdb,src/DbDuckdb.Mod,$(DUCKDB_FLAGS))
 
+$(LIBDIR)/db-tenonsql-%.stamp: $(TENONSQL_SOURCES) $(LIBDIR)/db-%.stamp $(POCBIN)
+	$(call build-library,$*,db-tenonsql,src/DbTenonsql.Mod,$(TENONSQL_FLAGS))
+
 $(LIBDIR)/db-%.stamp: $(DB_SOURCES) $(POCBIN)
 	$(call build-library,$*,db,$(DB_SOURCES))
 
@@ -333,7 +367,7 @@ endef
 # drivers does not find an old copy.
 # $(call any-driver-source,<model>,<source>) gives the source to build.
 MISSING := $(if $(filter no,$(POSTGRES)),DbPostgres) $(if $(filter no,$(EMBERSQL)),DbEmbersql) \
-  $(if $(filter no,$(DUCKDB)),DbDuckdb)
+  $(if $(filter no,$(DUCKDB)),DbDuckdb) $(if $(filter no,$(TENONSQL)),DbTenonsql)
 ifeq ($(strip $(MISSING)),)
 any-driver-source = $(2)
 else
@@ -413,6 +447,26 @@ ifeq ($(DUCKDB),yes)
 	diff -u test/TestDuckdb.expected $(BUILD)/$*/test/TestDuckdb.out
 else
 	@echo "== SKIPPED: the DuckDB checks (-$*), because db-duckdb was not built"
+endif
+ifeq ($(TENONSQL),yes)
+	@echo "== conformance, TenonSQL (-$*)"
+	$(BUILD)/$*/test/Conformance tenonsql::memory: > $(BUILD)/$*/test/Conformance-tenonsql.out
+	diff -u test/Conformance.expected $(BUILD)/$*/test/Conformance-tenonsql.out
+	@echo "== DbDemo, TenonSQL (-$*)"
+	@mkdir -p $(BUILD)/$*/tenonsql
+	sed '/^IMPORT /s/DbSqlite, DbPostgres;/DbTenonsql;/' examples/DbDemo.Mod > $(BUILD)/$*/tenonsql/DbDemo.Mod
+	cd $(BUILD)/$*/tenonsql && $(POC) -$* $(POCFLAGS) -library-path $(TOP)/$(LIBDIR) -o DbDemo DbDemo.Mod
+	rm -f $(BUILD)/$*/test/demo.tenon*
+	$(BUILD)/$*/tenonsql/DbDemo tenonsql:$(BUILD)/$*/test/demo.tenon > $(BUILD)/$*/test/DbDemo.out
+	$(BUILD)/$*/tenonsql/DbDemo tenonsql:$(BUILD)/$*/test/demo.tenon >> $(BUILD)/$*/test/DbDemo.out
+	cat test/DbDemo.expected test/DbDemo.expected | diff -u - $(BUILD)/$*/test/DbDemo.out
+	@echo "== TenonSQL only (-$*)"
+	$(call build-program,$*,test/TestTenonsql.Mod)
+	rm -f $(BUILD)/$*/test/TestTenonsql.tenon*
+	$(BUILD)/$*/test/TestTenonsql $(BUILD)/$*/test/TestTenonsql.tenon > $(BUILD)/$*/test/TestTenonsql.out
+	diff -u test/TestTenonsql.expected $(BUILD)/$*/test/TestTenonsql.out
+else
+	@echo "== SKIPPED: the TenonSQL checks (-$*), because db-tenonsql was not built"
 endif
 
 # check-postgres-<model> runs the PostgreSQL tests under <model>, against

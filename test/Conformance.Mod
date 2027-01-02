@@ -6,6 +6,7 @@ MODULE Conformance;
      Conformance 'postgres:///podb_test?host=/path/to/socket&user=podb'
      Conformance embersql:test.fdb
      Conformance duckdb::memory:
+     Conformance tenonsql::memory:
 
    It imports every driver, so the URL alone picks the driver.
 
@@ -13,15 +14,16 @@ MODULE Conformance;
    any.  Every SELECT has a FROM, which EmberSQL needs, and a column whose
    name is printed is named in double quotes, since otherwise EmberSQL gives
    it in upper case.  The few statements that EmberSQL needs in another form
-   are chosen by the variable embersql.
+   are chosen by the variable embersql, and the type of a BLOB column by
+   noBytea.
 
    It works in tables of its own, podb_conformance, podb_blobs (BYTEA is
-   PostgreSQL's BLOB type, and a name SQLite accepts) and podb_types, and
+   PostgreSQL's BLOB type, and a name SQLite and DuckDB accept) and podb_types, and
    prints one line per case, which make compares with Conformance.expected.
    Error messages differ between databases, so it prints error codes, never
    messages. *)
 
-IMPORT Db, Out, Args, DbSqlite, DbPostgres, DbEmbersql, DbDuckdb;
+IMPORT Db, Out, Args, DbSqlite, DbPostgres, DbEmbersql, DbDuckdb, DbTenonsql;
 
 CONST
   table = "podb_conformance";
@@ -30,6 +32,7 @@ VAR
   url: ARRAY 256 OF CHAR;
   conn: Db.Connection;
   embersql: BOOLEAN;   (* the database is EmberSQL's *)
+  noBytea: BOOLEAN;    (* the database has BLOB, not BYTEA *)
 
 
 (* ---- Output helpers ---- *)
@@ -105,14 +108,14 @@ BEGIN
 END TextOf;
 
 
-PROCEDURE IsEmbersql (url: ARRAY OF CHAR): BOOLEAN;
-(* TRUE if url's scheme is embersql *)
-  VAR scheme: ARRAY 10 OF CHAR; i: INTEGER;
+PROCEDURE HasScheme (url, scheme: ARRAY OF CHAR): BOOLEAN;
+(* TRUE if url starts with scheme, which ends with a colon *)
+  VAR i: INTEGER;
 BEGIN
-  scheme := "embersql:"; i := 0;
+  i := 0;
   WHILE (scheme[i] # 0X) & (url[i] = scheme[i]) DO INC(i) END;
   RETURN scheme[i] = 0X
-END IsEmbersql;
+END HasScheme;
 
 PROCEDURE CreateTable;
 (* Create the table, after dropping one that an earlier run left. *)
@@ -162,9 +165,9 @@ BEGIN
   Check("select", conn.err = Db.noError);
   s.Finalize;
 
-  Prepare("SELECT COUNT(*) FROM podb_conformance WHERE id >= :lo AND n >= :lo", s);
-  s.BindIntByName("lo", 2);
-  ok := s.Step() & (s.ColumnInt(0) = 2);
+  Prepare("SELECT COUNT(*) FROM podb_conformance WHERE id >= :lo AND id <> :lo", s);
+  s.BindIntByName("lo", 2);   (* TenonSQL wants one type for both uses *)
+  ok := s.Step() & (s.ColumnInt(0) = 1);
   s.Finalize;
   Check("one name used twice", ok);
 
@@ -721,7 +724,7 @@ PROCEDURE TestBlobs;
       n: LONGINT; ok: BOOLEAN;
 BEGIN
   Heading("BLOBs");
-  IF embersql THEN Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BLOB)")
+  IF noBytea THEN Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BLOB)")
   ELSE Setup("CREATE TABLE podb_blobs (id INTEGER PRIMARY KEY, b BYTEA)")
   END;
   blob[0] := 0X; blob[1] := 1X; blob[2] := 0FFX; blob[3] := 0X; blob[4] := "A";
@@ -957,7 +960,8 @@ BEGIN
     Out.String("cannot open the database: "); Out.String(Db.lastError); Out.Ln;
     HALT(1)
   END;
-  embersql := IsEmbersql(url);
+  embersql := HasScheme(url, "embersql:");
+  noBytea := embersql OR HasScheme(url, "tenonsql:");
   CreateTable;
   TestBasics;
   TestColumns;

@@ -78,6 +78,7 @@ The user decided D1 to D7 on 2026-10-27.
 | D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. On 2026-12-10 a note was added at the top of each saying it is the original and pointing to its working copy. |
 | D8 | The EmberSQL driver | **Decided on 2026-12-24**; see "After Phase 6: the EmberSQL driver". |
 | D9 | The DuckDB driver | **Decided on 2026-12-25**; see "After Phase 6: the DuckDB driver". |
+| D10 | The TenonSQL driver | Chosen on 2027-01-01 after D8 and D9, for the user to review; see "After Phase 6: the TenonSQL driver". |
 
 ## Phase 0: Scaffolding
 
@@ -639,6 +640,47 @@ Found on the way:
 under both size models, and `TestDuckdb` tests the rest, also under valgrind.
 Not covered: two processes and one file (in the trial the second was
 refused), and any version but 2.0.1.
+
+## After Phase 6: the TenonSQL driver
+
+The user asked for it on 2027-01-01. TenonSQL's C API has the shape of
+EmberSQL's, so `DbTenonsql` started as a copy of `DbEmbersql`. Choices made
+on the way, after D8 and D9, for the user to review:
+
+1. **The scheme is `tenonsql:`**, with the forms of `sqlite:`. TenonSQL has
+   in-memory databases, by a flag and not by a name.
+2. **What does not fit is refused** with `errRange`. That includes `0.1D0`
+   for a `REAL` column. `tenon_bind_from_text` would round it, and EmberSQL
+   does round for a `FLOAT`.
+3. **The session is in UTC**, as with PostgreSQL and DuckDB.
+4. **A `Commit` that fails rolls back.** After a full disk has undone a
+   transaction, TenonSQL refuses everything but `ROLLBACK`, `COMMIT`
+   included, and the connection would be stuck in it.
+5. **The build finds TenonSQL with `pkg-config`**, and leaves `db-tenonsql`
+   out without it.
+
+What differs from `DbEmbersql`:
+
+- TenonSQL reads no exponent in an exact number, so `DbTenonsql.c` writes a
+  `LONGREAL` for a `NUMERIC` without one.
+- Text that is not written as its type is (SQLSTATE 22018) comes as
+  `TENON_RANGE`. The driver gives `errSql` for it, as `DbEmbersql` does.
+- Resetting or finalizing a statement cannot fail: one that changes something
+  does all of it, and commits it, in its first step.
+- `ColumnDateTime` reads dates and time stamps with `tenon_column_datetime`,
+  which gives UTC, so no C is needed for it.
+
+`Conformance` needed two changes. `BLOB` in place of `BYTEA` is chosen by the
+scheme, as for EmberSQL. The test of one name used twice used it for an
+`INTEGER` and a `BIGINT`, which TenonSQL refuses, and now uses it twice for
+the same column.
+
+**Done.** `Conformance` gives the same output as with the other databases,
+and `DbDemo` runs with no change but the import, under both size models.
+`TestTenonsql` tests the rest, also under valgrind, which finds a leak
+planted in `Finalize`. A limit on the size of files stands in for a full
+disk. Not covered: two processes and one file, and a write that waits for
+another until its time is up.
 
 ## Bugs
 

@@ -1,0 +1,182 @@
+
+== Opening
+tenonsql:: DbTenonsql: the URL names no database file
+tenonsql://host/file.db: DbTenonsql: a tenonsql: URL takes no host; use tenonsql:///path for an absolute path
+tenonsql://: DbTenonsql: a tenonsql: URL takes no host; use tenonsql:///path for an absolute path
+no such directory: ok
+two in-memory databases: ok
+are separate: ok
+a second connection to the file shares it: ok
+
+== Statements and names
+nothing: err=2 DbTenonsql: no SQL statement
+two statements: err=2 DbTenonsql: more than one SQL statement
+two with an empty one between: err=2 DbTenonsql: more than one SQL statement
+a second that is wrong: err=2 DbTenonsql: more than one SQL statement
+? and :name: err=2 DbTenonsql: placeholders mix ? and :name
+a name of 32 characters: err=2 DbTenonsql: a parameter name is over 31 characters
+65 parameters: err=2 DbTenonsql: more than 64 parameters
+blanks, semicolons and a comment after it: ok
+columns: [id] [mixed_Case] [Mixed] []
+found in either case: ok
+parameters: ok
+one name for two types is refused: ok
+CALL gives its OUT as a row: ok
+
+== Integers bound
+  small := 32767: type=1 [32767]
+  small := 32768: err=3
+  big := -9223372036854775808: type=1 [-9223372036854775808]
+  num := 12: type=2 [12.00]
+  num := 10000000: err=3
+  wide := 9223372036854775807: type=2 [9223372036854775807.00]
+  dbl := 12: type=2 [12.0]
+  dbl := 9007199254740992: type=2 [9007199254740992.0]
+  dbl := 9007199254740993: err=3
+  dbl := 9223372036854775807: err=3
+  dbl := -9223372036854775808: type=2 [-9223372036854775808.0]
+  flt := 16777216: type=2 [16777216.0]
+  flt := 16777217: err=3
+  bool := 1: type=1 [1]
+  bool := 0: type=1 [0]
+  bool := 2: err=3
+  txt := -12: type=3 [-12]
+  bin := 12: err=2
+  d := 12: err=2
+  span := 12: err=2
+  own := 12: type=1 [12]
+
+== Real numbers bound
+  dbl := 0.1: type=2 [0.1]
+  num := 12.1: type=2 [12.10]
+  num := -12.25: type=2 [-12.25]
+  num := 12.125: err=3
+  num := 1e7: err=3
+  num := 1e300: err=3
+  num := 0: type=2 [0.00]
+  num := -0.5: type=2 [-0.50]
+  fine := 0.00001: type=2 [0.000010000]
+  fine := 1.5e-7: type=2 [0.000000150]
+  fine := 5e-324: err=3
+  wide := 1e23: type=2 [100000000000000000000000.00]
+  wide := 1234567890123456.75: type=2 [1234567890123456.80]
+  small := 3.0: type=1 [3]
+  small := 2.5: err=3
+  small := 300: type=1 [300]
+  flt := 0.5: type=2 [0.5]
+  flt := 0.1: err=3
+  flt := 0.1 from a REAL: type=2 [0.1]
+  bool := 1.0: err=2
+  txt := 0.1: type=3 [0.1]
+  bin := 1.0: err=2
+  num := infinity: err=3
+  dbl := infinity: err=3
+
+== Text bound
+  small := '12': type=1 [12]
+  small := 'x': err=2
+  small := '40000': err=3
+  num := '12.50': type=2 [12.50]
+  num := '12.505': err=3
+  dbl := '1.5e3': type=2 [1500.0]
+  bool := 'TRUE': type=1 [1]
+  bool := '0': type=1 [0]
+  bool := 'yes': err=2
+  txt := '1234567890': type=3 [1234567890]
+  txt := '12345678901': err=3
+  bin := '616263': type=4 [363136323633]
+  d := '2026-10-28': type=3 [2026-10-28]
+  d := '2026-10-28 00:00:00': type=3 [2026-10-28]
+  d := '2026-10-28 14:30:05': err=2
+  d := '2026-02-30': err=2
+  ts := '2026-10-28': type=3 [2026-10-28 00:00:00.000000]
+  ts := '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05.000000]
+  ts := '2026-10-28 14:30:05.000001': type=3 [2026-10-28 14:30:05.000001]
+  ts0 := '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05]
+  ts0 := '2026-10-28 14:30:05.5': err=3
+  ts := 'today': err=2
+  tz := '2026-10-28': type=3 [2026-10-28 00:00:00.000000+00:00]
+  tz := '2026-10-28 14:30:05': type=3 [2026-10-28 14:30:05.000000+00:00]
+  tz := '2026-10-28 14:30:05.5': type=3 [2026-10-28 14:30:05.500000+00:00]
+  tz := '2026-10-28 14:30:05+01:00': type=3 [2026-10-28 13:30:05.000000+00:00]
+  tz := '2026-10-28 14:30:05.5-05:00': type=3 [2026-10-28 19:30:05.500000+00:00]
+  tm := '17:30:00': type=3 [17:30:00]
+  span := '3': type=3 [3]
+  own := '12': type=1 [12]
+a parameter can be bound twice: ok
+
+== Values read
+  types: 2 2 2 2 1 3 3 4 3 0 0 2 3 3
+  a NUMERIC beyond 2^53 as an integer: 9007199254740993 err=0
+  -0.99: 0 err=0
+  2^63 in a NUMERIC: 0 err=3
+  2.5e0: 2 err=0
+  TRUE: 1 err=0
+  '12': 12 err=0
+  'abc': 0 err=3
+  a BLOB: 0 err=3
+  a DATE: 0 err=3
+  NULL: 0 err=0
+  -1e300: 0 err=3
+  column 14 of 14: 0 err=3
+-0.99 as a real: ok
+2^63 as a real: ok
+a BLOB is not a number: ok
+NULL as a real: ok
+TRUE as a BLOB is '1': ok
+  a finalized statement: 0 err=2
+
+== Dates and times
+bound: ok
+step: ok
+  TIMESTAMP WITH TIME ZONE: [2026-10-28 14:30:05.000100+00:00] 2026/10/28 14:30:5.100 err=0
+  TIMESTAMP: [2026-10-28 14:30:05.000100] 2026/10/28 14:30:5.100 err=0
+  DATE: [2026-10-28] 2026/10/28 0:0:0.0 err=0
+  TIME: [10:20:30] 0/0/0 0:0:0.0 err=3
+  NULL: [] 0/0/0 0:0:0.0 err=0
+  cast to a TIMESTAMP, by the session's zone: [2026-10-28 14:30:05.000100] 2026/10/28 14:30:5.100 err=0
+  text: [1] 0/0/0 0:0:0.0 err=3
+  no such column: [] 0/0/0 0:0:0.0 err=3
+step in another zone: ok
+  still read in UTC: [2026-10-28 09:30:05.000100-05:00] 2026/10/28 14:30:5.100 err=0
+  a finalized statement: [] 0/0/0 0:0:0.0 err=2
+
+== Running
+a parameter never bound is NULL: ok
+bound and stepped again without Reset: ok
+both are NULL: ok
+RETURNING, on its row: ok
+is committed already: ok
+begin: ok
+a new table can be used at once: ok
+commit with rows pending: ok
+the statement goes on: ok
+begin: ok
+rollback with rows pending: ok
+the statement goes on: ok
+nothing was deleted: ok
+commit without a transaction fails: ok
+a write after another's is refused: ok
+rollback: ok
+start as a writer: ok
+the other sees it: ok
+
+== A full disk
+the limit is set: ok
+begin and insert 1 MB: ok
+commit: FALSE err=2
+nothing was saved: ok
+begin and insert 8 MB, which fails: ok
+the transaction is lost: ok
+commit: FALSE err=2 DbTenonsql: rolled back, not committed, because an error has undone the transaction
+nothing was saved: ok
+with room again: ok
+it saves: ok
+
+== Close
+the open transaction was rolled back: ok
+Step afterwards: ok
+Finalize afterwards: ok
+Prepare afterwards: ok
+Commit afterwards: ok
+open again: ok

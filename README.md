@@ -13,6 +13,8 @@ the connection URL and the driver it imports.
   engine inside the program on a database file.
 - `DbDuckdb`: the DuckDB driver, on `libduckdb`, a database in a file or in
   memory made for analysing large tables.
+- `DbTenonsql`: the TenonSQL driver, on `libtenonsql`, a database in a file
+  or in memory with strict types and standard SQL.
 
 The design, and the reasons for it, are in
 [`doc/oberon-db-interface.md`](doc/oberon-db-interface.md).
@@ -34,6 +36,8 @@ The design, and the reasons for it, are in
   `DbEmbersql` out.
 - For `DbDuckdb`: DuckDB 2.0 or later (tested with 2.0.1), its header and
   shared library. Without them the build leaves `DbDuckdb` out.
+- For `DbTenonsql`: TenonSQL (tested with 0.0.1 of 2027-01-01), installed
+  with its `make install`. Without it the build leaves `DbTenonsql` out.
 - For `make check-postgres`: `postgresql-server`, for `initdb` and `pg_ctl`.
   The tests make and run a private cluster of their own, under `build/`.
 - For `make check-valgrind`: valgrind.
@@ -48,7 +52,7 @@ make install         # into ~/.local/lib/poc
 make uninstall       # remove them from ~/.local/lib/poc
 ```
 
-`make` builds five poc libraries, each in four variants (`O2`, `O2-g`,
+`make` builds six poc libraries, each in four variants (`O2`, `O2-g`,
 `OC`, `OC-g`) under `build/lib`:
 
 | Library | Modules | Links with |
@@ -58,6 +62,7 @@ make uninstall       # remove them from ~/.local/lib/poc
 | `db-postgres` | `DbPostgres` | `-lpq` |
 | `db-embersql` | `DbEmbersql` | `-lembersql` |
 | `db-duckdb` | `DbDuckdb` | `-lduckdb` |
+| `db-tenonsql` | `DbTenonsql` | `-ltenonsql` |
 
 `db` and `db-sqlite` are always built, and the build stops if SQLite 3.37 or
 later is not found. It asks `pkg-config` for `sqlite3`, or, if `pkg-config`
@@ -84,6 +89,9 @@ export PKG_CONFIG_PATH=~/.local/lib64/pkgconfig
 program that uses it needs no `LD_LIBRARY_PATH`. If you move EmberSQL,
 build poDB again.
 
+All of this holds for TenonSQL too, with `TENONSQL=no` and `TENONSQL=yes`. It
+also installs itself in `~/.local`, so the same `PKG_CONFIG_PATH` finds both.
+
 DuckDB's release archive for Linux, from its
 [installation page](https://duckdb.org/docs/2.0/installation.html?environment=c),
 has no `.pc` file. Unpack it in a directory that will stay, and name that in
@@ -103,7 +111,7 @@ The header and library directories of SQLite and libpq come from
 without `sqlite3.pc` the build links with plain `-lsqlite3`. On NetBSD
 each library directory is also made a run path (`-Wl,-R`), since its
 run-time linker does not search `/usr/pkg/lib`. `SQLITE_FLAGS`, `PQ_FLAGS`,
-`EMBERSQL_FLAGS` and `DUCKDB_FLAGS`, given as poc arguments, override what `pkg-config` says:
+`EMBERSQL_FLAGS`, `DUCKDB_FLAGS` and `TENONSQL_FLAGS`, given as poc arguments, override what `pkg-config` says:
 
 ```
 make PQ_FLAGS='-c-flag -I/opt/pg/include -link -L/opt/pg/lib -link -lpq'
@@ -207,7 +215,7 @@ poDB cannot hide: auto-increment keys, typing, dialect features.
 - `Commit` returns TRUE only if the transaction's changes are saved. On
   PostgreSQL and DuckDB a statement that fails undoes the whole transaction:
   nothing else can run in it, and `Commit` rolls it back and gives `errSql`.
-  On SQLite and EmberSQL only the failed statement is undone. SQL of your
+  On SQLite, EmberSQL and TenonSQL only the failed statement is undone. SQL of your
   own, `conn.Exec("COMMIT")`, does not have this check.
 - `Finalize` every statement and `Close` every connection. The collector
   frees the Oberon records, but not the database's handles.
@@ -453,6 +461,86 @@ is stored as 3.
   built in. `SET autoinstall_known_extensions = false` stops that.
 - DuckDB uses threads of its own, one for each processor. `SET threads = 2`
   limits them.
+
+## The TenonSQL driver
+
+TenonSQL is a database in a file, as SQLite is, but with strict types and
+standard SQL. SQLite does the storing inside it, but the two cannot share a
+file: `tenonsql-import`, which comes with TenonSQL, makes a TenonSQL database
+from a SQLite one.
+
+**URLs.** They have the same forms as SQLite's:
+
+| URL | Database |
+|---|---|
+| `tenonsql:demo.db` | the file `demo.db`, relative to the current directory |
+| `tenonsql:///abs/file.db` | the file `/abs/file.db` |
+| `tenonsql::memory:` or `tenonsql:///:memory:` | a new in-memory database |
+
+The file is created if it does not exist.
+
+**SQL.** `DbDemo` runs on it with no change but the import. TenonSQL's
+`docs/sql.md` describes its SQL, and lists what differs from SQLite's.
+These come up first:
+
+| Instead of | Write |
+|---|---|
+| `BYTEA` | `BLOB` |
+| `id = '1'`, for an `INTEGER` | `id = 1`: only like is compared with like |
+| `d = '2026-10-28'`, for a `DATE` | `d = DATE '2026-10-28'`, or a parameter |
+| `? IS NULL` | `CAST(? AS INTEGER) IS NULL`: something must give a parameter its type |
+| `:a` for an `INTEGER` and a `BIGINT` in one statement | two names, or a `CAST`: a name has one type |
+| an `INTEGER PRIMARY KEY` that numbers rows by itself | `INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` |
+
+**Types.**
+
+| TenonSQL type | `ColumnType` |
+|---|---|
+| `SMALLINT`, `INTEGER`, `BIGINT` | `typeInt` |
+| `BOOLEAN` | `typeInt`, reading as 1 or 0 |
+| `REAL`, `FLOAT`, `DOUBLE PRECISION`, `NUMERIC`, `DECIMAL` | `typeReal` |
+| `BLOB`, `VARBINARY` | `typeBlob` |
+| NULL, any type | `typeNull` |
+| anything else | `typeText` |
+
+A distinct type (`CREATE TYPE`) counts as the type it is made from.
+
+A bound value is never rounded or cut short. If the parameter's type cannot
+hold it exactly, the bind fails with `errRange`: 40000 for a `SMALLINT`,
+12.125 for a `NUMERIC(9,2)`, 11 characters for a `VARCHAR(10)`. A value of
+the wrong type, such as `'x'` for an `INTEGER`, fails with `errSql`, when it
+is bound rather than in `Step`. Either way `Step` reports it too.
+
+**Limits.**
+
+- A `LONGREAL` bound to a `NUMERIC` is the shortest decimal number that reads
+  back as the same `LONGREAL`, so 12.1 is 12.1. To give a `NUMERIC` more than
+  15 digits, bind them as text with `BindText`.
+- **`BindReal` to a `REAL` column** takes only what a `REAL` can hold: 0.5, or
+  an Oberon `REAL`, but not `0.1D0`, which gives `errRange`. Declare the
+  column `DOUBLE PRECISION` to store any `LONGREAL`.
+- The driver sets the session's time zone to UTC, so `CURRENT_DATE` and
+  `LOCALTIMESTAMP` are in UTC too. `ColumnDateTime` gives a `TIMESTAMP WITH
+  TIME ZONE` in UTC, and a bound time stamp without an offset is taken as
+  UTC, whatever zone the program sets later.
+- `ColumnDateTime` of a `TIME` gives `errRange`. Read it with `ColumnText`.
+- **One connection writes at a time.** A write waits up to 5 seconds for
+  another to finish, then fails with `errSql`. In a transaction that has read
+  something before its first write, the write fails at once if another
+  connection has written since: `Rollback` and do it all again, or start with
+  `conn.Exec("START TRANSACTION READ WRITE")` instead of `Begin`.
+- An error such as a full disk can undo the whole transaction. `Commit` then
+  rolls back and gives `errSql`. Whenever `Commit` returns FALSE the
+  transaction is over.
+- A statement outside a transaction that changes something waits for the
+  disk. Put many of them between `Begin` and `Commit`.
+- `:a` and `:A` are the same parameter, under the name written first.
+- An expression without an `AS` has the column name `""`.
+- `ColumnText` of a `BLOB` gives hexadecimal. Use `ColumnBlob`.
+- `Close` finalizes the statements that are still open, so they cannot be
+  used after it.
+- TenonSQL has had no release yet, and until then the format of its files can
+  change.
 
 ## License
 
