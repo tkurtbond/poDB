@@ -116,7 +116,8 @@ Error codes: `noError`, `errConnect`, `errSql`, `errRange`, `errDriver`.
 ```oberon
 IMPORT Db, DbSqlite;      (* swap or add DbPostgres here *)
 
-IF ~Db.Open("sqlite:///demo.db", conn) THEN (* report Db.lastError *) END;
+(* demo.db in the current directory; an absolute path is "sqlite:///path/to/demo.db" *)
+IF ~Db.Open("sqlite:demo.db", conn) THEN (* report Db.lastError *) END;
 
 IF ~conn.Prepare("SELECT id, name FROM person WHERE age >= :min_age ORDER BY id", st) THEN
   (* report conn.msg *)
