@@ -358,7 +358,7 @@ These were decided while planning the implementation (on 2026-10-27):
 | D7 | `doc/Db.Mod` and `doc/DbDemo.Mod` stay unchanged as part of the design, except for a note at the top of each (2026-12-10) that says so and points to its working copy and to section 6.3. |
 | D8 | Decided on 2026-12-24 for the EmberSQL driver: the scheme is `embersql:`; time stamps finer than 100 microseconds are refused with `errRange`; column names stay as Firebird gives them, in upper case unless quoted; and one `Conformance` serves every driver. |
 | D9 | Decided on 2026-12-25 for the DuckDB driver: the scheme is `duckdb:`; a result is held whole; in every driver `Commit` returns TRUE only if the changes are saved; and nested values give `errSql`. |
-| D10 | Chosen on 2027-01-01 for the TenonSQL driver, after D8 and D9, and not yet reviewed by the user: the scheme is `tenonsql:`; a value that its type cannot hold exactly is refused; the session is in UTC; and a `Commit` that fails rolls back. |
+| D10 | Decided on 2027-01-01 for the TenonSQL driver: the scheme is `tenonsql:`; a value that its type cannot hold exactly is refused; the session is in UTC; and a `Commit` that fails rolls back. |
 
 ### 6.3 Where `src/Db.Mod` differs from `doc/Db.Mod`
 

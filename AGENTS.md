@@ -78,8 +78,7 @@ reasons.
   - A nested value (list, struct) gives `errSql` when it is read.
   - The build takes DuckDB from `DUCKDB_DIR`, or `pkg-config`, and leaves the
     driver out without either.
-- **D10** (2027-01-01): the TenonSQL driver, `DbTenonsql`. These follow D8 and
-  D9; the user has not reviewed them yet.
+- **D10** (2027-01-01): the TenonSQL driver, `DbTenonsql`, after D8 and D9.
   - Its scheme is `tenonsql:`, with the forms that `sqlite:` has.
   - A value that its type cannot hold exactly is refused with `errRange`,
     a `LONGREAL` for a `REAL` column included.

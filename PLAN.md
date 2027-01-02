@@ -78,7 +78,7 @@ The user decided D1 to D7 on 2026-10-27.
 | D7 | Where the source files live | **Decided:** `doc/Db.Mod` and `doc/DbDemo.Mod` stay in `doc/`, unchanged, as part of the design. The working versions, which are built and tested, are copies of them: `src/Db.Mod` and `examples/DbDemo.Mod`. On 2026-12-10 a note was added at the top of each saying it is the original and pointing to its working copy. |
 | D8 | The EmberSQL driver | **Decided on 2026-12-24**; see "After Phase 6: the EmberSQL driver". |
 | D9 | The DuckDB driver | **Decided on 2026-12-25**; see "After Phase 6: the DuckDB driver". |
-| D10 | The TenonSQL driver | Chosen on 2027-01-01 after D8 and D9, for the user to review; see "After Phase 6: the TenonSQL driver". |
+| D10 | The TenonSQL driver | **Decided on 2027-01-01**; see "After Phase 6: the TenonSQL driver". |
 
 ## Phase 0: Scaffolding
 
@@ -644,8 +644,8 @@ refused), and any version but 2.0.1.
 ## After Phase 6: the TenonSQL driver
 
 The user asked for it on 2027-01-01. TenonSQL's C API has the shape of
-EmberSQL's, so `DbTenonsql` started as a copy of `DbEmbersql`. Choices made
-on the way, after D8 and D9, for the user to review:
+EmberSQL's, so `DbTenonsql` started as a copy of `DbEmbersql`. These follow
+D8 and D9, and the user confirmed 2, 3 and 4 the same day:
 
 1. **The scheme is `tenonsql:`**, with the forms of `sqlite:`. TenonSQL has
    in-memory databases, by a flag and not by a name.
