@@ -380,7 +380,7 @@ These were decided while planning the implementation (on 2026-10-27):
 - **Failed binds** (2026-12-24): `Step` refuses to run a statement after a failed bind and reports the first one (section 2.4), through `SetBindError`, `BindFailed` and `ResetBindError`. Before, the next bind or `Step` cleared the error and the statement ran without the value. The message for an unknown parameter name now includes the name.
 - **`Db.Open`** checks the scheme's length before copying it, rejects a URL with no scheme, sets `lastError` to `""` on success, and sets it to a message if a driver returns NIL without one.
 
-`examples/DbDemo.Mod` differs from `doc/DbDemo.Mod` only in its use of `HUGEINT`, in taking an optional URL from the command line, in importing both drivers, and in deleting the table's rows first so that it can run twice on one file.
+`examples/DbDemo.Mod` differs from `doc/DbDemo.Mod` only in its use of `HUGEINT`, in its default URL (`sqlite:demo.db`, a file in the current directory, where `sqlite:///demo.db` named `/demo.db`), in taking an optional URL from the command line, in importing both drivers, and in deleting the table's rows first so that it can run twice on one file.
 
 ### 6.4 Not done
 
