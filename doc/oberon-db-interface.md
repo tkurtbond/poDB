@@ -38,12 +38,16 @@ postgresql:///dbname?host=/path/to/socket/dir
 embersql:relative/file.fdb
 embersql:///path/to/file.fdb
 duckdb:relative/file.duckdb
+duckdb:///path/to/file.duckdb
 duckdb::memory:
 tenonsql:relative/file.db
+tenonsql:///path/to/file.db
 tenonsql::memory:
 ```
 
 `Db.Open(url, conn)` reads the scheme before the first `:`, finds the registered driver, and hands the full URL to that driver's `Open`.
+
+For a database in a file, an absolute path follows `//` and an empty host, so its URL has three slashes: `duckdb:///path/to/file.duckdb` is the file `/path/to/file.duckdb`. With two, the first part of the path would be a host, and `Open` refuses it.
 
 Oberon-2 has no dynamic loading, so a driver is only available if its module is imported (and therefore linked). Switching databases means changing the URL and the import line. If both drivers are imported, the URL alone decides at runtime.
 

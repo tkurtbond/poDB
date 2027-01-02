@@ -178,6 +178,24 @@ under both.
 `examples/DbDemo.Mod` is a longer example: it creates a table, inserts rows
 in a transaction with named parameters, and selects with a positional one.
 
+### Connection URLs
+
+The part of the URL before the first `:` chooses the driver. For a database
+in a file, the rest is the path. An absolute path follows `//`, so its URL
+has **three slashes**, as a `file:` URL does:
+
+| Driver | Relative to the current directory | Absolute path | In memory |
+|---|---|---|---|
+| `DbSqlite` | `sqlite:demo.db` | `sqlite:///abs/file.db` | `sqlite::memory:` |
+| `DbEmbersql` | `embersql:demo.fdb` | `embersql:///abs/file.fdb` | none |
+| `DbDuckdb` | `duckdb:demo.duckdb` | `duckdb:///abs/file.duckdb` | `duckdb::memory:` |
+| `DbTenonsql` | `tenonsql:demo.db` | `tenonsql:///abs/file.db` | `tenonsql::memory:` |
+
+With only two slashes, `abs` in `sqlite://abs/file.db` would be the name of a
+host, which these databases do not have, so `Db.Open` fails and
+`Db.lastError` says what to write. `DbPostgres` takes libpq's URLs, such as
+`postgres://user@host/dbname`; see [its section](#the-postgresql-driver).
+
 ### Moving to PostgreSQL
 
 Change the URL, and import `DbPostgres` instead of, or as well as,
@@ -344,9 +362,14 @@ with `conn.err` set to `errRange`.
 EmberSQL is a database in a file, as SQLite is, but with Firebird's strict
 types and Firebird's SQL. It does not connect to a Firebird server.
 
-**URLs.** `embersql:demo.fdb` is a file relative to the current directory,
-and `embersql:///abs/file.fdb` is `/abs/file.fdb`. The file is created if it
-does not exist. There are no in-memory databases, and a path cannot contain
+**URLs.** `Db.Open` takes:
+
+| URL | Database |
+|---|---|
+| `embersql:demo.fdb` | the file `demo.fdb`, relative to the current directory |
+| `embersql:///abs/file.fdb` | the file `/abs/file.fdb` |
+
+The file is created if it does not exist. There are no in-memory databases, and a path cannot contain
 a colon.
 
 **SQL.** Moving a program here from SQLite takes more changes to its SQL than
