@@ -2,3 +2,5 @@
   Done with DuckDB 2.0.1: =src/DbDuckdb.Mod=.
 * DONE Look into binding Firebird embedded using the C (not C++) API.
   Done through EmberSQL's C API instead of Firebird's own: =src/DbEmbersql.Mod=.
+* DONE Look into binding TenonSQL using its C API.
+  Done: =src/DbTenonsql.Mod=.
