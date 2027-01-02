@@ -682,6 +682,29 @@ planted in `Finalize`. A limit on the size of files stands in for a full
 disk. Not covered: two processes and one file, and a write that waits for
 another until its time is up.
 
+## After Phase 6: the BSDs and Linux on arm64
+
+On 2027-01-02 `gmake all check` passed at commit `1a3e51f`, under both size
+models, with poc 0.23.0 and TenonSQL 0.0.1:
+
+| Host | System | Drivers tested |
+|---|---|---|
+| alerik | FreeBSD 15.1, amd64 | SQLite, TenonSQL, PostgreSQL (`check-all`) |
+| rackhir | FreeBSD 15.1, arm64 | SQLite, TenonSQL |
+| jherek | OpenBSD 7.9, amd64 | SQLite, TenonSQL |
+| cymoril | OpenBSD 7.9, i386 | SQLite, TenonSQL |
+| artos | NetBSD 11.0, amd64 | SQLite, TenonSQL |
+| yishana | NetBSD 11.0, i386 | SQLite, TenonSQL |
+| sadric | Debian 13, arm64 | SQLite, TenonSQL |
+
+None has EmberSQL or DuckDB, and only alerik has libpq 17 or later and a
+PostgreSQL server, so those drivers were left out elsewhere. Nothing ran
+under valgrind. Nothing in poDB had to change.
+
+`SYSTEM.VAL(LONGINT, bytes)` in `ColumnBlob`, from a 4-byte address to an
+8-byte `LONGINT` under `-OC` on i386, looked wrong but is not: `SYSTEM.VAL`
+of an integer extends it.
+
 ## Bugs
 
 - **`Commit` on PostgreSQL returned TRUE although nothing was saved**, if a
@@ -748,9 +771,6 @@ another until its time is up.
   the user how it reports an error, and check with `make check-valgrind`
   that it frees what a forgotten handle holds.
 
-- The BSDs: build and test on cymoril, artos and alerik. The library paths
-  are `-link -L/usr/local/lib` on FreeBSD and OpenBSD and `/usr/pkg/lib` on
-  NetBSD, and the `GNUmakefile` must work with `gmake`.
 - An ODBC driver (unixODBC), as the design's section 3 mentions.
 - VAX/VMS: out of scope. Neither SQLite nor libpq exists for VMS 5.5-2.
 
